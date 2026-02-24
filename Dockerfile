@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir uv
 # Create a non-root user before setting up the application
 RUN groupadd -r appuser && useradd -r -g appuser -m appuser
 
+COPY .claude/ .claude/
+
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
