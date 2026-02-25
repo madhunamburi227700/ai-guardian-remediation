@@ -1,3 +1,8 @@
 {
-  "cleanupPeriodDays": 4
+  "cleanupPeriodDays": 7,
+  "permissions": {
+    "deny": [
+      "Bash(git *)"
+    ]
+  }
 }
