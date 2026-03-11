@@ -9,7 +9,10 @@ from claude_code_sdk import (
     AssistantMessage,
     SystemMessage,
     ResultMessage,
+    UserMessage,
     TextBlock,
+    ToolUseBlock,
+    ToolResultBlock
 )
 
 from ai_guardian_remediation.core.agents.cve_remediation.claude_code.prompts import (
@@ -17,6 +20,9 @@ from ai_guardian_remediation.core.agents.cve_remediation.claude_code.prompts imp
 )
 from ai_guardian_remediation.config import settings
 
+from langfuse import get_client
+
+langfuse_client = get_client()
 
 # Implement the methods here
 class ClaudeCode(CVERemediationAgent):
@@ -58,39 +64,101 @@ class ClaudeCode(CVERemediationAgent):
             )
         ) as client:
             await client.query(message)
-            async for data in self._receive_response(client=client):
+            async for data in self._receive_response(client=client, initial_message=message):
                 yield data
 
-    async def _receive_response(self, client: ClaudeSDKClient):
+    async def _receive_response(self, client: ClaudeSDKClient, initial_message: str):
         message_count = 0
-        async for message in client.receive_response():
-            logging.info(f"Received message: {message}\n")
-            message_count += 1
+        message_history = {
+            'messages': [
+                {'content': initial_message, 'role': 'user'}
+            ]
+        }
+        with langfuse_client.start_as_current_observation(name="cve-remediation", as_type="span", model=settings.CLAUDE_CODE_MODEL) as span:
+            async for message in client.receive_response():
+                logging.info(f"Received message: {message}\n")
+                message_count += 1
 
-            if isinstance(message, AssistantMessage):
-                for block in message.content:
-                    if isinstance(block, TextBlock):
-                        data = {"type": "content", "content": block.text}
-                        yield data
+                if isinstance(message, AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, TextBlock):
+                            data = {"type": "content", "content": block.text}
+                            with span.start_as_current_observation(name="claude", as_type="generation", model=settings.CLAUDE_CODE_MODEL) as child_span:
+                                child_span.update(output=data, input=message_history)
+                            message_history['messages'].append({
+                                'content': [{'type': 'text', 'text': data['content']}],
+                                'role': 'user'
+                            })
+                            yield data
+                        if isinstance(block, ToolUseBlock):
+                            data = {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
+                            with span.start_as_current_observation(name=f"tool_use: {data['name']}", as_type="tool", model=settings.CLAUDE_CODE_MODEL) as child_span:
+                                child_span.update(output=data, input=message_history)
+                            message_history['messages'].append({
+                                'content': data,
+                                'role': 'assistant'
+                            })
 
-            elif isinstance(message, SystemMessage):
-                data = {
-                    "type": "system",
-                    "subtype": message.subtype,
-                    "data": message.data,
-                }
-                yield data
+                elif isinstance(message, UserMessage):
+                    for block in message.content:
+                        if isinstance(block, ToolResultBlock):
+                            data = {"type": "tool_result", "id": block.tool_use_id, "content": block.content}
+                            with span.start_as_current_observation(name="tool_result", as_type="tool", model=settings.CLAUDE_CODE_MODEL) as child_span:
+                                child_span.update(output=data, input=message_history)
+                            message_history['messages'].append({
+                                'content': data['content'],
+                                'tool_call_id': data['id'],
+                                'role': 'tool'
+                            })
 
-            elif isinstance(message, ResultMessage):
-                data = {
-                    "type": "result",
-                    "cost_usd": message.total_cost_usd,
-                    "duration_ms": message.duration_ms,
-                    "num_turns": message.num_turns,
-                    "session_id": message.session_id,
-                    "is_error": message.is_error,
-                }
-                yield data
+                elif isinstance(message, SystemMessage):
+                    data = {
+                        "type": "system",
+                        "subtype": message.subtype,
+                        "data": message.data,
+                    }
+                    with span.start_as_current_observation(name="system-message", as_type="span", model=settings.CLAUDE_CODE_MODEL) as child_span:
+                        child_span.update(output=data, input=message_history)
+                    yield data
+
+                elif isinstance(message, ResultMessage):
+                    data = {
+                        "type": "result",
+                        "cost_usd": message.total_cost_usd,
+                        "input_tokens": message.usage['input_tokens'],
+                        "cache_creation_input_tokens": message.usage['cache_creation_input_tokens'],
+                        "cache_read_input_tokens": message.usage['cache_read_input_tokens'],
+                        "output_tokens": message.usage['output_tokens'],
+                        "duration_ms": message.duration_ms,
+                        "num_turns": message.num_turns,
+                        "session_id": message.session_id,
+                        "is_error": message.is_error,
+                    }
+                    with span.start_as_current_observation(name="result-message", as_type="span", model=settings.CLAUDE_CODE_MODEL) as child_span:
+                        child_span.update(output=data, input=message_history)
+                    span.update(
+                        input={
+                            'prompt': initial_message,
+                            'system': client.options.system_prompt
+                        },
+                        output=message.result,
+                        metadata={
+                            "input_tokens": data['input_tokens'],
+                            "cache_creation_input_tokens": data['cache_creation_input_tokens'],
+                            "cache_read_input_tokens": data['cache_read_input_tokens'],
+                            "output_tokens": data['output_tokens'],
+                            "cost_usd": data['cost_usd']
+                        }
+                    )
+                    
+                    yield {
+                        "type": "result",
+                        "cost_usd": message.total_cost_usd,
+                        "duration_ms": message.duration_ms,
+                        "num_turns": message.num_turns,
+                        "session_id": message.session_id,
+                        "is_error": message.is_error,
+                    }
 
         logging.info(
             f"Stream completed successfully - Processed {message_count} messages"

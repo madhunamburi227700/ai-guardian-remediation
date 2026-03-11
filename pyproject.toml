@@ -14,9 +14,10 @@ dependencies = [
     "sqlalchemy (>=2.0.41,<3.0.0)",
     "gitpython (>=3.1.44,<4.0.0)",
     "psycopg2-binary (>=2.9.10,<3.0.0)",
-    "claude-code-sdk (>=0.0.20,<0.0.21)",
     "cryptography (>=45.0.6,<46.0.0)",
     "pygithub>=2.8.1",
+    "langfuse>=3.14.3",
+    "claude-code-sdk>=0.0.25",
 ]
 
 [project.scripts]
