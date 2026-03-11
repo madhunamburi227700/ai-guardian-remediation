@@ -15,6 +15,7 @@ import logging
 class FixRequest(BaseModel):
     id: Optional[str] = None
     vulnerability_id: Optional[str] = None
+    hub_id: Optional[str] = None
     session_id: Optional[str] = None
     token: str
     platform: str
@@ -66,6 +67,7 @@ async def fix(
             branch=input.branch,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
+            hub_id=input.hub_id,
             user_email=input.user_email,
         )
 

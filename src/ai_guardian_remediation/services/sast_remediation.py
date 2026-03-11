@@ -49,6 +49,7 @@ class SASTRemediationService:
         git_token: str,  # token for GitRepoManager
         vulnerability_id: str,
         remediation_id: str = None,
+        hub_id: str = None,
         user_email: Optional[str] = None,
     ):
         # TODO: Verify that this url is github and is able to get the root url
@@ -65,6 +66,7 @@ class SASTRemediationService:
         self.line_no = line_no
         self.remediation_id = remediation_id
         self.vulnerability_id = vulnerability_id
+        self.hub_id = hub_id
         self.provider = platform.lower()
         self.db_manager = (
             DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
@@ -131,6 +133,7 @@ class SASTRemediationService:
                 await self.db_manager.save_remediation(
                     self.remediation_id,
                     self.vulnerability_id,
+                    self.hub_id,
                     Status.STARTED,
                     {"pr_link": "", "fix_branch": "", "conversation": None},
                 )
@@ -157,6 +160,7 @@ class SASTRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 Status.FIX_GENERATED if diff else Status.FIX_PENDING,
             )
 
@@ -168,6 +172,7 @@ class SASTRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 None,
                 {"conversation": streamer.all()},
             )
@@ -207,6 +212,7 @@ class SASTRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 Status.PR_RAISED,
                 {"pr_link": pr_link, "fix_branch": fix_branch},
             )
@@ -232,6 +238,7 @@ class SASTRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 None,
                 {"conversation": streamer.all()},
             )

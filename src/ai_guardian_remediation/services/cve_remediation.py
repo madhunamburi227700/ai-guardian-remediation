@@ -48,6 +48,7 @@ class CVERemediationService:
         branch: str,
         vulnerability_id: str,
         remediation_id: str = None,
+        hub_id: str = None,
         user_email: Optional[str] = None,
     ):
         # TODO: Change this for other SCMs
@@ -56,6 +57,7 @@ class CVERemediationService:
         self.package = package
         self.vulnerability_id = vulnerability_id
         self.remediation_id = remediation_id
+        self.hub_id = hub_id
         self.email_manager = EmailManager(user_email, "CVE")
 
         # Change this
@@ -125,6 +127,7 @@ class CVERemediationService:
                 await self.db_manager.save_remediation(
                     self.remediation_id,
                     self.vulnerability_id,
+                    self.hub_id,
                     Status.STARTED,
                     {"pr_link": "", "fix_branch": "", "conversation": None},
                 )
@@ -150,6 +153,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 Status.FIX_GENERATED if diff else Status.FIX_PENDING,
             )
 
@@ -164,6 +168,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 None,
                 {"conversation": streamer.all()},
             )
@@ -199,6 +204,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 Status.PR_RAISED,
                 {"pr_link": pr_link, "fix_branch": fix_branch},
             )
@@ -225,6 +231,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
+                self.hub_id,
                 None,
                 {"conversation": streamer.all()},
             )

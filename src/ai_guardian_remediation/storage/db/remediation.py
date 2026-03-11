@@ -37,6 +37,7 @@ class Remediation(Base):
     )
     completed_at = Column(DateTime(timezone=True))
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
+    hub_id = Column(String)
 
 
 class SQLRemediation:
@@ -47,10 +48,12 @@ class SQLRemediation:
         self,
         id: str,
         vulnerability_id: str,
+        hub_id: str,
     ) -> str:
         remediation = Remediation(
             id=id or str(uuid.uuid4()),
             vulnerability_id=vulnerability_id,
+            hub_id=hub_id,
             status=Status.STARTED,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
@@ -121,6 +124,7 @@ class SQLRemediation:
                 "updated_at": remediation.updated_at,
                 "completed_at": remediation.completed_at,
                 "is_active": remediation.is_active,
+                "hub_id": remediation.hub_id,
             }
         except Exception as e:
             logging.error(f"Failed to get remediation: {str(e)}")
@@ -150,6 +154,7 @@ class SQLRemediation:
                     "updated_at": r.updated_at,
                     "completed_at": r.completed_at,
                     "is_active": r.is_active,
+                    "hub_id": r.hub_id,
                 }
                 for r in remediations
             ]

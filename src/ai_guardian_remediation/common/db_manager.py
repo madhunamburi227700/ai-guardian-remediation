@@ -36,6 +36,7 @@ class DatabaseManager:
         self,
         remediation_id: str,
         vulnerability_id: str,
+        hub_id: str,
         status: Status,
         extra_fields: dict = None,
     ):
@@ -46,7 +47,7 @@ class DatabaseManager:
         if remediation_id:
             if status == Status.STARTED:
                 self.remediation.create_remediation(
-                    id=remediation_id, vulnerability_id=vulnerability_id
+                    id=remediation_id, vulnerability_id=vulnerability_id, hub_id=hub_id
                 )
             else:
                 if not self.remediation.get_remediation_by_id(remediation_id):
@@ -62,7 +63,7 @@ class DatabaseManager:
             if not len(db_data) and status == Status.STARTED:
                 # Create new remediation
                 self.remediation.create_remediation(
-                    id=None, vulnerability_id=vulnerability_id
+                    id=None, vulnerability_id=vulnerability_id, hub_id=hub_id
                 )
             else:
                 # Update existing remediation

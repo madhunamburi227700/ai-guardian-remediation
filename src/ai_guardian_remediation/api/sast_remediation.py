@@ -14,12 +14,12 @@ import logging
 class ModeFix(str, Enum):
     generate = "generate"
     apply = "apply"
-    # reject = "reject"
 
 
 class SASTFixRequest(BaseModel):
     id: Optional[str] = None
     vulnerability_id: Optional[str] = None
+    hub_id: Optional[str] = None
     session_id: Optional[str] = None
     token: str
     platform: str
@@ -67,6 +67,7 @@ async def fix_sast_remediation(
             git_token=input.token,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
+            hub_id=input.hub_id,
             user_email=input.user_email,
         )
 
@@ -84,7 +85,5 @@ async def fix_sast_remediation(
                 return StreamingResponse(
                     service.process_approval(), media_type="text/event-stream"
                 )
-            # case ModeFix.reject:
-            #     return StreamingResponse(service.cleanup(), media_type="text/event-stream")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
