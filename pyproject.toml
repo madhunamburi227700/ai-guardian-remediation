@@ -8,13 +8,13 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi (>=0.115.13,<0.116.0)",
+    "fastapi (>=0.115.13,<0.120.0)",
     "uvicorn (>=0.34.3,<0.35.0)",
     "dotenv (>=0.9.9,<0.10.0)",
     "sqlalchemy (>=2.0.41,<3.0.0)",
     "gitpython (>=3.1.44,<4.0.0)",
     "psycopg2-binary (>=2.9.10,<3.0.0)",
-    "cryptography (>=45.0.6,<46.0.0)",
+    "cryptography (>=45.0.6,<47.0.0)",
     "pygithub>=2.8.1",
     "langfuse>=3.14.3",
     "claude-code-sdk>=0.0.25",

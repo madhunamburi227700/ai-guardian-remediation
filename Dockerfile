@@ -4,7 +4,7 @@ ARG TARGETARCH=amd64
 
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends\
     curl \
     gnupg \
     ca-certificates \
@@ -14,10 +14,13 @@ RUN apt-get update && apt-get install -y \
     procps \
 && curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
 && apt-get install -y nodejs \
-&& npm install -g @anthropic-ai/claude-code@1.0.105 \
+&& npm install -g @anthropic-ai/claude-code@2.1.17 \
+&& curl -L -s https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz | tar -C /usr/local -xz \
+&& apt-get purge -y curl \
+&& apt-get autoremove -y \
 && rm -rf /var/lib/apt/lists/*
 
-RUN curl -L -s https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz | tar -C /usr/local -xz
+
 ENV PATH=$PATH:/usr/local/go/bin
 
 RUN pip install --no-cache-dir uv
