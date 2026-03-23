@@ -2,16 +2,14 @@ import os
 import re
 import logging
 from pathlib import Path
-from claude_code_sdk import (
+from claude_agent_sdk import (
     ClaudeSDKClient,
-    ClaudeCodeOptions,
+    ClaudeAgentOptions,
     AssistantMessage,
     SystemMessage,
     ResultMessage,
-    UserMessage,
     TextBlock,
-    ToolUseBlock,
-    ToolResultBlock
+    ThinkingBlock,
 )
 
 from ai_guardian_remediation.config import settings
@@ -22,10 +20,20 @@ from ai_guardian_remediation.core.agents.sast_remediation.claude_code.prompts im
     AGENT_SYSTEM_PROMPT,
     GENERATE_FIX_PROMPT,
 )
-
+from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
+ 
+langfuse = get_client()
+ 
+# Verify connection
+if langfuse.auth_check():
+    print("Langfuse client is authenticated and ready!")
+else:
+    print("Authentication failed. Please check your credentials and host.")
 
-langfuse_client = get_client()
+
+configure_claude_agent_sdk()
+
 
 
 class ClaudeCodeSASTAgent(SASTRemediationAgent):
@@ -70,111 +78,55 @@ class ClaudeCodeSASTAgent(SASTRemediationAgent):
                 rule_message=self.rule_message,
             )
         async with ClaudeSDKClient(
-            options=ClaudeCodeOptions(
+            options=ClaudeAgentOptions(
                 system_prompt=AGENT_SYSTEM_PROMPT,
+                tools={"type": "preset", "preset": "claude_code"},
                 cwd=Path(self.clone_path),
                 allowed_tools=["Read", "Write", "Bash", "WebSearch", "WebFetch"],
                 permission_mode="acceptEdits",  # auto-accept file edits
                 resume=session_id,
+                thinking={"type": "disabled"},
+                setting_sources=["user"],
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
             await client.query(message)
-            async for data in self._receive_response(client=client, initial_message=message):
+            async for data in self._receive_response(client=client):
                 yield data
 
-    async def _receive_response(self, client: ClaudeSDKClient, initial_message: str):
+    async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0
-        message_history = {
-            'messages': [
-                {'content': initial_message, 'role': 'user'}
-            ]
-        }
-        with langfuse_client.start_as_current_observation(name="sast-remediation", as_type="span", model=settings.CLAUDE_CODE_MODEL) as span:
-            async for message in client.receive_response():
-                logging.info(f"Received message: {message}\n")
-                message_count += 1
 
-                if isinstance(message, AssistantMessage):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            data = {"type": "content", "content": block.text}
-                            with span.start_as_current_observation(name="claude", as_type="generation", model=settings.CLAUDE_CODE_MODEL) as child_span:
-                                child_span.update(output=data, input=message_history)
-                            message_history['messages'].append({
-                                'content': [{'type': 'text', 'text': data['content']}],
-                                'role': 'user'
-                            })
-                            yield data
-                        if isinstance(block, ToolUseBlock):
-                            data = {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
-                            with span.start_as_current_observation(name=f"tool_use: {data['name']}", as_type="tool", model=settings.CLAUDE_CODE_MODEL) as child_span:
-                                child_span.update(output=data, input=message_history)
-                            message_history['messages'].append({
-                                'content': data,
-                                'role': 'assistant'
-                            })
+        async for message in client.receive_response():
+            logging.info(f"Received message: {message}\n")
+            message_count += 1
 
-                elif isinstance(message, UserMessage):
-                    for block in message.content:
-                        if isinstance(block, ToolResultBlock):
-                            data = {"type": "tool_result", "id": block.tool_use_id, "content": block.content}
-                            with span.start_as_current_observation(name="tool_result", as_type="tool", model=settings.CLAUDE_CODE_MODEL) as child_span:
-                                child_span.update(output=data, input=message_history)
-                            message_history['messages'].append({
-                                'content': data['content'],
-                                'tool_call_id': data['id'],
-                                'role': 'tool'
-                            })
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, TextBlock):
+                        yield {"type": "content", "content": block.text}
 
-                elif isinstance(message, SystemMessage):
-                    data = {
-                        "type": "system",
-                        "subtype": message.subtype,
-                        "data": message.data,
-                    }
-                    with span.start_as_current_observation(name="system-message", as_type="span", model=settings.CLAUDE_CODE_MODEL) as child_span:
-                        child_span.update(output=data, input=message_history)
-                    yield data
+                    #TODO:  we can keep this for now and checking the thinking blocks and the token usage later 
+                    if isinstance(block, ThinkingBlock):
+                        yield {"type": "content", "subtype": "thinking", "content": block.thinking}
 
-                elif isinstance(message, ResultMessage):
-                    data = {
-                        "type": "result",
-                        "cost_usd": message.total_cost_usd,
-                        "input_tokens": message.usage['input_tokens'],
-                        "cache_creation_input_tokens": message.usage['cache_creation_input_tokens'],
-                        "cache_read_input_tokens": message.usage['cache_read_input_tokens'],
-                        "output_tokens": message.usage['output_tokens'],
-                        "duration_ms": message.duration_ms,
-                        "num_turns": message.num_turns,
-                        "session_id": message.session_id,
-                        "is_error": message.is_error,
-                    }
-                    with span.start_as_current_observation(name="result-message", as_type="span", model=settings.CLAUDE_CODE_MODEL) as child_span:
-                        child_span.update(output=data, input=message_history)
-                    span.update(
-                        input={
-                            'prompt': initial_message,
-                            'system': client.options.system_prompt
-                        },
-                        output=message.result,
-                        metadata={
-                            "input_tokens": data['input_tokens'],
-                            "cache_creation_input_tokens": data['cache_creation_input_tokens'],
-                            "cache_read_input_tokens": data['cache_read_input_tokens'],
-                            "output_tokens": data['output_tokens'],
-                            "cost_usd": data['cost_usd']
-                        }
-                    )
-                    
-                    yield {
-                        "type": "result",
-                        "cost_usd": message.total_cost_usd,
-                        "duration_ms": message.duration_ms,
-                        "num_turns": message.num_turns,
-                        "session_id": message.session_id,
-                        "is_error": message.is_error,
-                    }
+
+            elif isinstance(message, SystemMessage):
+                yield {
+                    "type": "system",
+                    "subtype": message.subtype,
+                    "data": message.data,
+                }
+
+            elif isinstance(message, ResultMessage):
+                yield {
+                    "type": "result",
+                    "cost_usd": message.total_cost_usd,
+                    "duration_ms": message.duration_ms,
+                    "num_turns": message.num_turns,
+                    "session_id": message.session_id,
+                    "is_error": message.is_error,
+                }
 
         logging.info(
             f"Stream completed successfully - Processed {message_count} messages"

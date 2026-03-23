@@ -17,7 +17,8 @@ dependencies = [
     "cryptography (>=45.0.6,<47.0.0)",
     "pygithub>=2.8.1",
     "langfuse>=3.14.3",
-    "claude-code-sdk>=0.0.25",
+    "langsmith[claude-agent-sdk,otel]>=0.7.18",
+    "claude-agent-sdk>=0.1.48",
 ]
 
 [project.scripts]

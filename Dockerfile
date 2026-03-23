@@ -4,21 +4,20 @@ ARG TARGETARCH=amd64
 
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends\
-    curl \
-    gnupg \
-    ca-certificates \
-    git \
-    gcc \
-    libpq-dev \
-    procps \
-&& curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
-&& apt-get install -y nodejs \
-&& npm install -g @anthropic-ai/claude-code@2.1.17 \
-&& curl -L -s https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz | tar -C /usr/local -xz \
-&& apt-get purge -y curl \
-&& apt-get autoremove -y \
-&& rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt-get update; \
+    apt-get upgrade -y; \
+    apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        git \
+        procps; \
+    curl -fsSL https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz -o go.tar.gz; \
+    tar -C /usr/local -xzf go.tar.gz; \
+    rm go.tar.gz; \
+    apt-get purge -y curl; \
+    apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*
 
 
 ENV PATH=$PATH:/usr/local/go/bin

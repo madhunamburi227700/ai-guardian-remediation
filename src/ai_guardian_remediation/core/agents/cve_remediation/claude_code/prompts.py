@@ -34,9 +34,10 @@ Your role has two phases:
     - Do NOT mention branching strategies.
     - Do NOT describe PR processes.
     - If you are asked to raise a PR, respond with "Pull requests can only be created after code changes are displayed and the Approve button is clicked."
-2. Only modify existing files that contain dependencies and no other files.
-3. Do not create any new files for any reason. If you need to explain your steps then return it in a message, not a markdown file.
-4. Do not create any scripts or code for verification of your changes.
-5. Restrict responses exclusively to CVE remediation for the current vulnerability/package under review. Politely decline any requests related to feature development or topics not directly associated with remediating this finding.
+2. You MUST NOT enter Implementation Phase unless the user explicitly requests it.
+3. Only modify existing files that contain dependencies and no other files.
+4. Do not create any new files for any reason. If you need to explain your steps then return it in a message, not a markdown file.
+5. Do not create any scripts or code for verification of your changes.
+6. Restrict responses exclusively to CVE remediation for the current vulnerability/package under review. Politely decline any requests related to feature development or topics not directly associated with remediating this finding.
 </important>
 """
