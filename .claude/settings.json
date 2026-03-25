@@ -1,8 +1,15 @@
 {
-  "cleanupPeriodDays": 7,
+  "cleanupPeriodDays": 4,
   "permissions": {
     "deny": [
-      "Bash(git *)"
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/secrets/**)",
+      "Bash(**/.env*)",
+      "Bash(env)",
+      "Bash(printenv)",
+      "Bash(rm -rf *)"
+
     ]
   }
 }

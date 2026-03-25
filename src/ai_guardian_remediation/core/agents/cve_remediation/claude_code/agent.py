@@ -65,7 +65,8 @@ class ClaudeCode(CVERemediationAgent):
                 system_prompt=SOLUTIONIZE_PROMPT,
                 tools={"type": "preset", "preset": "claude_code"},
                 cwd=Path(self.clone_path),
-                allowed_tools=["Read", "Write", "Bash", "WebSearch", "WebFetch"],
+                disallowed_tools=["Write"],
+                allowed_tools=["Read",  "Bash", "WebSearch", "WebFetch"],
                 permission_mode="acceptEdits",  # auto-accept file edits
                 resume=session,
                 thinking={"type": "disabled"},
