@@ -1,7 +1,6 @@
 import git
 import shutil
 import os
-from urllib.parse import urlparse
 import logging
 
 
@@ -13,34 +12,39 @@ class GitRepoManager:
         self.token = token
         self.branch = branch or self.get_default_branch()
 
-    def _get_authenticated_url(self):
+    def _git_exec(self, *args):
+        git_cmd = git.cmd.Git()
+
         if self.token:
-            # HTTPS with token authentication
-            parsed_url = urlparse(self.repo_url)
-            netloc = parsed_url.netloc
-            path = parsed_url.path.strip("/")
-            if self.token.startswith("ghs_"):
-                return f"https://x-access-token:{self.token}@{netloc}/{path}"
-            else:
-                return f"https://{self.token}@{netloc}/{path}"
+            return git_cmd.execute([
+                "git",
+                "-c", f"http.extraHeader=Authorization: Bearer {self.token}",
+                *args
+            ])
         else:
-            raise ValueError("No authentication method provided (token required).")
+            return git_cmd.execute(["git", *args])
 
     def get_default_branch(self) -> str:
-        """Get the default branch of the remote repository."""
         try:
-            authenticated_url = self._get_authenticated_url()
-            remote_refs = git.cmd.Git().ls_remote("--symref", authenticated_url, "HEAD")
-            for line in remote_refs.splitlines():
+            output = self._git_exec(
+                "ls-remote",
+                "--symref",
+                self.repo_url,
+                "HEAD"
+            )
+
+            for line in output.splitlines():
                 if line.startswith("ref:") and "HEAD" in line:
                     return line.split()[1].split("/")[-1]
-            return None
-        except Exception as e:
-            (f"Failed to get default branch: {e}")
+
             return None
 
+        except Exception:
+            logging.error("Failed to get default branch (details hidden)")
+            return None
+
+
     def clone_repo(self) -> bool:
-        is_cloned = False
         if os.path.exists(self.clone_path):
             logging.debug(
                 f"Repository already exists at {self.clone_path}. Cleaning it for a fresh clone operation."
@@ -48,34 +52,29 @@ class GitRepoManager:
             self.cleanup_repo()
 
         try:
-            authenticated_url = self._get_authenticated_url()
             logging.info(
                 f"Cloning repository from {self.repo_url}, branch {self.branch} to {self.clone_path}..."
             )
 
-            if self.token:
-                # Clone with single branch option
-                git.Repo.clone_from(
-                    authenticated_url,
-                    self.clone_path,
-                    branch=self.branch,
-                    single_branch=True,
-                    depth=1,  # Also limit history to latest commit
-                )
+            cmd = [
+                "clone",
+                "--depth=1",
+                "--single-branch",
+            ]
+
+            if self.branch:
+                cmd += ["--branch", self.branch]
+
+            cmd += [self.repo_url, self.clone_path]
+
+            self._git_exec(*cmd)
 
             logging.info(f"Repository successfully cloned to {self.clone_path}.")
-            is_cloned = True
-            # Remove token from remote URL after clone
-            try:
-                repo = git.Repo(self.clone_path)
-                repo.remotes.origin.set_url(self.repo_url)
-                logging.info(f"Remote URL reset to {self.repo_url} (token removed).")
-            except Exception as e:
-                logging.error(f"Failed to reset remote URL: {e}")
-            return is_cloned
-        except Exception as e:
-            logging.error(f"Failed to clone repository: {e}")
-            return is_cloned
+            return True
+        
+        except Exception:
+            logging.error(f"Failed to clone repository: (details hidden for security)")
+            return False   
 
     def cleanup_repo(self):
         if os.path.exists(self.clone_path):
@@ -83,8 +82,8 @@ class GitRepoManager:
                 logging.info(f"Cleaning up the repository at {self.clone_path}...")
                 shutil.rmtree(self.clone_path)
                 logging.info("Repository cleaned up successfully.")
-            except Exception as e:
-                logging.error(f"Failed to clean up repository: {e}")
+            except Exception:
+                logging.error(f"Failed to clean up repository: (details hidden for security)")
         else:
             logging.info("No repository found to clean up.")
 
@@ -97,10 +96,9 @@ class GitRepoManager:
                 )
 
             branch = repo.heads[branch_name]
-            diff = repo.git.diff(branch.commit)
-            return diff
-        except Exception as e:
-            logging.error(f"Failed to calculate diff for branch '{branch_name}': {e}")
+            return repo.git.diff(branch.commit)
+        except Exception:
+            logging.error(f"Failed to calculate diff for branch '{branch_name}': (details hidden for security)")
             return None
 
     def get_current_branch(self):
@@ -110,50 +108,36 @@ class GitRepoManager:
         except TypeError:
             logging.error("Detached HEAD state: Not currently on any branch.")
             return None
-        except Exception as e:
-            logging.error(f"Failed to get the current branch: {e}")
+        except Exception:
+            logging.error(f"Failed to get the current branch: (details hidden for security)")
             return None
 
     # TODO: The pushing business should be moved to the other class that handles PR creation
     def commit_to_branch(self, branch: str, commit_message: str):
         if not os.path.exists(self.clone_path):
-            msg = f"Cloned repository directory does not exist (may have been deleted): {self.clone_path}"
+            msg = "Cloned repository directory does not exist (may have been deleted)"
             logging.error(msg)
             raise FileNotFoundError(msg)
 
         repo = git.Repo(self.clone_path)
-        repo.git.checkout("HEAD", b=branch)
-
-        repo.git.add(A=True)
-        repo.index.commit(commit_message)
-
-        origin = repo.remote(name="origin")
-        original_url = origin.url
-
-        if original_url.startswith("https://"):
-            if self.token.startswith("ghs_"):
-                authed_url = original_url.replace(
-                    "https://", f"https://x-access-token:{self.token}@"
-                )
-            else:
-                authed_url = original_url.replace("https://", f"https://{self.token}@")
-            origin.set_url(authed_url)
-        else:
-            raise ValueError("Unsupported remote URL. Must be HTTPS.")
 
         try:
-            push_result = origin.push(refspec=f"{branch}:{branch}")
-            for info in push_result:
-                if info.flags & info.ERROR:
-                    logging.error(info.summary)
-                    raise RuntimeError(info.summary)
-        except Exception as e:
-            msg = f"Failed to push changes to branch '{branch}': {e}"
+            repo.git.checkout("HEAD", b=branch)
+            repo.git.add(A=True)
+            repo.index.commit(commit_message)
+
+            self._git_exec(
+                "-C", self.clone_path,
+                "push",
+                "origin",
+                f"{branch}:{branch}"
+            )
+
+        except Exception:
+            msg = f"Failed to push changes to branch '{branch}': (details hidden for security)"
             logging.error(msg)
             raise RuntimeError(msg)
 
-        origin.set_url(original_url)
-        logging.info(f"Pushed changes to new branch {branch}")
 
     @staticmethod
     def cleanup_all_repos(folder_path):
@@ -168,7 +152,7 @@ class GitRepoManager:
                         shutil.rmtree(item_path)
                         logging.info(f"Cleaned up repository: {item_path}")
                 logging.info("All repositories cleaned up successfully.")
-            except Exception as e:
-                logging.error(f"Failed to clean up repositories in the folder: {e}")
+            except Exception:
+                logging.error(f"Failed to clean up repositories in the folder: (details hidden for security)")
         else:
             logging.error(f"Folder {folder_path} does not exist.")

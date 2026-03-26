@@ -31,6 +31,6 @@ class GithubProvider(SCMProvider):
             logging.info("Pull request created")
             return pr.html_url
         except Exception as e:
-            msg = f"Could not create pull request: {e}"
+            msg = f"Could not create pull request: (details hidden for security)"
             logging.error(msg)
             raise Exception(msg)
