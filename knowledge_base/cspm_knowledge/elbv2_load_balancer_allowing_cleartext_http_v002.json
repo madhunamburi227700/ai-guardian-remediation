@@ -1,0 +1,6 @@
+{
+    "id": "elbv2_load_balancer_allowing_cleartext_http_v002",
+    "context": "Redirect HTTP to HTTPS",
+    "AWS CLI": "Enable end-to-end encryption",
+    "Terraform": "Staged migration with monitoring"
+}

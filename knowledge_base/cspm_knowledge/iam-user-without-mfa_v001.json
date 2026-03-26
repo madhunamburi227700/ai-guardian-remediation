@@ -1,0 +1,6 @@
+{
+    "id": "iam-user-without-mfa_v001",
+    "context": "IAM user without MFA enabled",
+    "AWS CLI": "Enable virtual MFA device",
+    "Terraform": "Require MFA for all users"
+}

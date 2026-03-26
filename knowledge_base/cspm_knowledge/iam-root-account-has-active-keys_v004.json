@@ -1,0 +1,6 @@
+{
+    "id": "iam-root-account-has-active-keys_v004",
+    "context": "Monitor and prevent key creation",
+    "AWS CLI": "Automated detection and alerting",
+    "Terraform": "# 1. Create EventBridge rule for key creation\n aws events put-rule \\\n  --name RootAccessKeyCreated \\\n  --event-pattern '{\n  \"source\": [\"aws.iam\"],\n  \"detail-type\": [\"AWS API Call via CloudTrail\"],\n  \"detail\": {\n  \"eventName\": [\"CreateAccessKey\"],\n  \"userIdentity\": {\n  \"type\": [\"Root\"]\n  }\n  }\n  }'\n \n # 2. Create SNS topic for immediate alerts\n aws sns create-topic --name RootKeyCreatedAlert\n \n # 3. Subscribe security team\n aws sns subscribe \\\n  --topic-arn arn:aws:sns:region:ACCOUNT:RootKeyCreatedAlert \\\n  --protocol email \\\n  --notification-endpoint security@example.com\n \n # 4. Add SNS target to rule\n aws events put-targets \\\n  --rule RootAccessKeyCreated \\\n  --targets Id=1,Arn=arn:aws:sns:region:ACCOUNT:RootKeyCreatedAlert\n \n # 5. Delete any existing keys (from Step 1)"
+}

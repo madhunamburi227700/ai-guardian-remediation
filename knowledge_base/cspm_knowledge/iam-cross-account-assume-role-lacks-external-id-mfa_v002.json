@@ -1,0 +1,6 @@
+{
+    "id": "iam-cross-account-assume-role-lacks-external-id-mfa_v002",
+    "context": "# 1. Get current trust policy\n aws iam get-role --role-name CA-ROL-Spinnaker-Managed-role\n \n # 2. Update trust policy with ExternalId\n aws iam update-assume-role-policy \\\n  --role-name CA-ROL-Spinnaker-Managed-role \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Principal\": {\"AWS\": \"arn:aws:iam::123456789012:root\"},\n  \"Action\": \"sts:AssumeRole\",\n  \"Condition\": {\n  \"StringEquals\": {\"sts:ExternalId\": \"unique-external-id-here\"}\n  }\n  }]\n  }'",
+    "AWS CLI": "resource \"aws_iam_role\" \"cross_account\" {\n  name = \"cross-account-role\"\n \n  assume_role_policy = jsonencode({\n  Version = \"2012-10-17\"\n  Statement = [{\n  Effect = \"Allow\"\n  Principal = {\n  AWS = \"arn:aws:iam::123456789012:root\"\n  }\n  Action = \"sts:AssumeRole\"\n  Condition = {\n  StringEquals = {\n  \"sts:ExternalId\" = var.external_id\n  }\n  }\n  }]\n  })\n }",
+    "Terraform": "Add both ExternalId and MFA requirement"
+}

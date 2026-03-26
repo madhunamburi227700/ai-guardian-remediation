@@ -1,0 +1,6 @@
+{
+    "id": "ec2_instance_with_public_ip_v002",
+    "context": "The subnet itself is public and you want stronger network isolation.",
+    "AWS CLI": "Move the instance to a private subnet\n\n1. Create or identify a private subnet (no IGW route)\naws ec2 describe-route-tables \\\n  --filters \"Name=route.gateway-id,Values=local\"\n2. aws ec2 stop-instances --instance-ids i-xxxxxxxx\n3. Create a new ENI in the private subnet\naws ec2 create-network-interface \\\n  --subnet-id subnet-privatexxxx \\\n  --groups sg-xxxxxxxx\n4. Detach old ENI and attach new ENI\naws ec2 detach-network-interface --attachment-id eni-attach-xxxx\naws ec2 attach-network-interface \\\n  --network-interface-id eni-xxxxxxxx \\\n  --instance-id i-xxxxxxxx \\\n  --device-index 0\n5. aws ec2 start-instances --instance-ids i-xxxxxxxx",
+    "Terraform": ""
+}

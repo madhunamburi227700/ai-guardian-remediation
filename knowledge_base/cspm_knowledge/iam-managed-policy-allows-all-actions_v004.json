@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-all-actions_v004",
+    "context": "Use AWS IAM Access Analyzer",
+    "AWS CLI": "Implement policy validation and monitoring",
+    "Terraform": "# 1. Enable IAM Access Analyzer\n aws accessanalyzer create-analyzer \\\n  --analyzer-name PolicyAnalyzer \\\n  --type ACCOUNT\n \n # 2. Validate policy\n aws accessanalyzer validate-policy \\\n  --policy-document file://policy.json \\\n  --policy-type IDENTITY_POLICY\n \n # 3. Check for unused access\n aws iam generate-service-last-accessed-details \\\n  --arn arn:aws:iam::ACCOUNT:policy/super-admin\n \n # 4. Implement SCPs if using Organizations\n aws organizations create-policy \\\n  --name PreventFullAdmin \\\n  --type SERVICE_CONTROL_POLICY \\\n  --content '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Deny\",\n  \"Action\": \"*\",\n  \"Resource\": \"*\",\n  \"Condition\": {\n  \"StringNotEquals\": {\n  \"aws:PrincipalArn\": \"arn:aws:iam::ACCOUNT:role/ApprovedAdmin\"\n  }\n  }\n  }]\n  }'"
+}

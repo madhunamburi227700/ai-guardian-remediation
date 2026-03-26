@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-all-actions_v001",
+    "context": "Policy allows Action:* Resource:*",
+    "AWS CLI": "Apply least privilege principle",
+    "Terraform": "Custom policy needs restriction"
+}

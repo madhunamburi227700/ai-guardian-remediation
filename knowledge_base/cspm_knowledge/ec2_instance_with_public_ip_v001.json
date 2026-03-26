@@ -1,0 +1,6 @@
+{
+    "id": "ec2_instance_with_public_ip_v001",
+    "context": "The instance does not need direct internet access (e.g., private app servers, databases, internal tools).",
+    "AWS CLI": "Remove the public IP\n\naws ec2 describe-instances \\\n  --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,SubnetId]' \\\n  --output table\n\naws ec2 stop-instances --instance-ids i-xxxxxxxx\n\naws ec2 modify-subnet-attribute \\\n  --subnet-id subnet-xxxxxxxx \\\n  --no-map-public-ip-on-launch\n\naws ec2 start-instances --instance-ids i-xxxxxxxx",
+    "Terraform": ""
+}

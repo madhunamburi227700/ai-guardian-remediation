@@ -1,0 +1,6 @@
+{
+    "id": "iam-cross-account-assume-role-lacks-external-id-mfa_v004",
+    "context": "Use AWS Organizations for internal access",
+    "AWS CLI": "Cross-account access is within same organization",
+    "Terraform": "# Use AWS Organizations condition instead\n aws iam update-assume-role-policy \\\n  --role-name CA-ROL-Spinnaker-Managed-role \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Principal\": {\"AWS\": \"*\"},\n  \"Action\": \"sts:AssumeRole\",\n  \"Condition\": {\n  \"StringEquals\": {\n  \"aws:PrincipalOrgID\": \"o-xxxxxxxxxx\"\n  },\n  \"Bool\": {\"aws:MultiFactorAuthPresent\": \"true\"}\n  }\n  }]\n  }'"
+}

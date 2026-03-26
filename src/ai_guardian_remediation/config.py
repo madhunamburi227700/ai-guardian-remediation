@@ -14,10 +14,15 @@ class Settings:
         os.getenv("SEND_EMAIL_NOTIFICATIONS", "false").lower() == "true"
     )
     DB_ENABLED = os.getenv("DB_ENABLED", "false").lower() == "true"
+    CSPM_ENABLED = os.getenv("CSPM_ENABLED", "false").lower() == "true"
+    CSPM_RAG_ENABLED = os.getenv("CSPM_RAG_ENABLED", "false").lower() == "true"
+    CSPM_MCP_BASE_URL = os.getenv("CSPM_MCP_BASE_URL", "http://localhost:8082")
+    CSPM_MCP_TIMEOUT_SECONDS = int(os.getenv("CSPM_MCP_TIMEOUT_SECONDS", "30"))
 
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
 print(f"Database enabled: {Settings.DB_ENABLED}")
+print(f"CSPM MCP base URL: {Settings.CSPM_MCP_BASE_URL}")
 
 
 settings = Settings()

@@ -1,0 +1,6 @@
+{
+    "id": "iam-root-account-has-active-keys_v003",
+    "context": "Preserve key ID for audit trail",
+    "AWS CLI": "# 1. Deactivate access keys first\n aws iam update-access-key \\\n  --access-key-id AKIAXXXXXXXXXXXXXXXX \\\n  --status Inactive\n \n # 2. Wait and verify nothing breaks\n # Monitor CloudTrail for AccessDenied errors\n \n # 3. After verification period, delete\n aws iam delete-access-key \\\n  --access-key-id AKIAXXXXXXXXXXXXXXXX\n \n # 4. Document in change log",
+    "Terraform": "# Monitor with AWS Config\n resource \"aws_config_config_rule\" \"root_key_check\" {\n  name = \"iam-root-access-key-check\"\n \n  source {\n  owner = \"AWS\"\n  source_identifier = \"IAM_ROOT_ACCESS_KEY_CHECK\"\n  }\n \n  depends_on = [aws_config_configuration_recorder.main]\n }\n \n # Create Lambda for automated remediation (optional)\n resource \"aws_lambda_function\" \"auto_delete_root_keys\" {\n  filename = \"remediation.zip\"\n  function_name = \"auto-delete-root-access-keys\"\n  role = aws_iam_role.lambda_role.arn\n  handler = \"index.handler\"\n  runtime = \"python3.9\"\n \n  # Note: This is HIGH RISK - test thoroughly\n  # Lambda will auto-delete root keys when detected\n }"
+}

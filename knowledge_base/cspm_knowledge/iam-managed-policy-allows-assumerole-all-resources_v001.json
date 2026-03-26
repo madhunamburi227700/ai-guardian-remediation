@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-assumerole-all-resources_v001",
+    "context": "Managed policy allows sts:AssumeRole on *",
+    "AWS CLI": "Restrict AssumeRole to specific roles",
+    "Terraform": "Policy needs to assume specific roles"
+}

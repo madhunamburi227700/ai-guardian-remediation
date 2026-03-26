@@ -1,0 +1,6 @@
+{
+    "id": "iam-lack-of-key-rotation-90-days_v004",
+    "context": "Implement IAM Access Analyzer",
+    "AWS CLI": "Continuous monitoring and enforcement",
+    "Terraform": "# 1. Enable IAM Access Analyzer\n aws accessanalyzer create-analyzer \\\n  --analyzer-name AccountAnalyzer \\\n  --type ACCOUNT\n \n # 2. Enable AWS Config rule\n aws configservice put-config-rule \\\n  --config-rule '{\n  \"ConfigRuleName\": \"access-keys-rotated\",\n  \"Source\": {\n  \"Owner\": \"AWS\",\n  \"SourceIdentifier\": \"ACCESS_KEYS_ROTATED\"\n  },\n  \"InputParameters\": \"{\\\\\"maxAccessKeyAge\\\\\": \\\\\"90\\\\\"}\"\n  }'\n \n # 3. Use AWS Security Hub for aggregated view\n aws securityhub enable-security-hub\n \n # 4. Create dashboard\n aws cloudwatch put-dashboard \\\n  --dashboard-name IAMKeyRotation \\\n  --dashboard-body file://dashboard.json\n \n # 5. For each user with old key, rotate manually (Sol 1)"
+}

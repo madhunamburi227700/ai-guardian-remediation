@@ -1,0 +1,6 @@
+{
+    "id": "iam-lack-of-key-rotation-90-days_v001",
+    "context": "Access keys not rotated in 90+ days",
+    "AWS CLI": "Rotate access keys",
+    "Terraform": "Ensure regular key rotation"
+}

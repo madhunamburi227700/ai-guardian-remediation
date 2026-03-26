@@ -1,0 +1,6 @@
+{
+    "id": "iam-inline-policy-allows-passrole-all-resources_v004",
+    "context": "Use permission boundary",
+    "AWS CLI": "Prevent privilege escalation via PassRole",
+    "Terraform": "# 1. Create permission boundary\n aws iam create-policy \\\n  --policy-name PassRoleBoundary \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"iam:PassRole\",\n  \"Resource\": \"arn:aws:iam::*:role/approved-roles/*\"\n  }]\n  }'\n \n # 2. Set permission boundary on role\n aws iam put-role-permissions-boundary \\\n  --role-name SpinnakerBakeRole \\\n  --permissions-boundary arn:aws:iam::ACCOUNT:policy/PassRoleBoundary"
+}

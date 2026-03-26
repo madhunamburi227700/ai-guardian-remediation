@@ -1,0 +1,6 @@
+{
+    "id": "ec2_instance_with_public_ip_v003",
+    "context": "The instance must be publicly reachable (e.g., bastion host, public-facing service).",
+    "AWS CLI": "Keep public IP but restrict access (exception-based)\n\n1. Restrict security group ingress\naws ec2 revoke-security-group-ingress \\\n  --group-id sg-xxxxxxxx \\\n  --protocol -1 \\\n  --cidr 0.0.0.0/0\naws ec2 authorize-security-group-ingress \\\n  --group-id sg-xxxxxxxx \\\n  --protocol tcp \\\n  --port 22 \\\n  --cidr <your-ip>/32\n2. Enable IMDSv2 (security best practice)\naws ec2 modify-instance-metadata-options \\\n  --instance-id i-xxxxxxxx \\\n  --http-tokens required \\\n  --http-endpoint enabled\n3. Add justification tag (useful for audits)\naws ec2 create-tags \\\n  --resources i-xxxxxxxx \\\n  --tags Key=PublicIPJustification,Value=\"Required bastion host\"",
+    "Terraform": ""
+}

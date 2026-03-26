@@ -1,0 +1,6 @@
+{
+    "id": "iam-root-account-has-active-keys_v001",
+    "context": "Root account has active access keys",
+    "AWS CLI": "Delete root access keys",
+    "Terraform": "Root should never have programmatic access"
+}

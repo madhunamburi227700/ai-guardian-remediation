@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-passrole-all-resources_v003",
+    "context": "Use tagging for access control",
+    "AWS CLI": "# Create policy with tag-based conditions\n aws iam create-policy-version \\\n  --policy-arn arn:aws:iam::ACCOUNT:policy/ec2-access \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"iam:PassRole\",\n  \"Resource\": \"*\",\n  \"Condition\": {\n  \"StringEquals\": {\n  \"iam:PassedToService\": \"ec2.amazonaws.com\",\n  \"iam:ResourceTag/AllowPassRole\": \"true\"\n  }\n  }\n  }]\n  }' \\\n  --set-as-default\n \n # Tag allowed roles\n aws iam tag-role \\\n  --role-name EC2-Instance-Role \\\n  --tags Key=AllowPassRole,Value=true",
+    "Terraform": "resource \"aws_iam_policy\" \"passrole_tagged\" {\n  name = \"PassRoleTagBased\"\n \n  policy = jsonencode({\n  Version = \"2012-10-17\"\n  Statement = [{\n  Effect = \"Allow\"\n  Action = \"iam:PassRole\"\n  Resource = \"*\"\n  Condition = {\n  StringEquals = {\n  \"iam:PassedToService\" = \"ec2.amazonaws.com\"\n  \"iam:ResourceTag/AllowPassRole\" = \"true\"\n  }\n  }\n  }]\n  })\n }\n \n resource \"aws_iam_role\" \"ec2_role\" {\n  name = \"EC2-Instance-Role\"\n \n  tags = {\n  AllowPassRole = \"true\"\n  }\n }"
+}

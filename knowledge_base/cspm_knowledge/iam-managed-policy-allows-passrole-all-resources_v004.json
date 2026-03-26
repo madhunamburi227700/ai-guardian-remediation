@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-passrole-all-resources_v004",
+    "context": "For AWS managed policies, replace with custom",
+    "AWS CLI": "AWS managed policies cannot be modified",
+    "Terraform": "# For AWS managed policies like AWSLambdaFullAccess:\n # 1. Detach AWS managed policy\n aws iam detach-role-policy \\\n  --role-name MyRole \\\n  --policy-arn arn:aws:iam::aws:policy/AWSLambdaFullAccess\n \n # 2. Create custom policy without PassRole *\n aws iam create-policy \\\n  --policy-name CustomLambdaAccess \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n  {\n  \"Effect\": \"Allow\",\n  \"Action\": \"lambda:*\",\n  \"Resource\": \"*\"\n  },\n  {\n  \"Effect\": \"Allow\",\n  \"Action\": \"iam:PassRole\",\n  \"Resource\": \"arn:aws:iam::ACCOUNT:role/lambda-*\",\n  \"Condition\": {\n  \"StringEquals\": {\"iam:PassedToService\": \"lambda.amazonaws.com\"}\n  }\n  }\n  ]\n  }'\n \n # 3. Attach custom policy\n aws iam attach-role-policy \\\n  --role-name MyRole \\\n  --policy-arn arn:aws:iam::ACCOUNT:policy/CustomLambdaAccess"
+}

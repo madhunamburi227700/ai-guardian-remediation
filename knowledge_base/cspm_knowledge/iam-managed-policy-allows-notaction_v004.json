@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-notaction_v004",
+    "context": "Use AWS managed policies with least privilege",
+    "AWS CLI": "Replace with least-privilege managed policies",
+    "Terraform": "# For AWS managed policies (like PowerUserAccess):\n # 1. Identify actual permissions needed\n aws cloudtrail lookup-events \\\n  --lookup-attributes AttributeKey=Username,AttributeValue=username \\\n  --max-results 1000\n \n # 2. Use IAM Access Advisor\n aws iam generate-service-last-accessed-details \\\n  --arn arn:aws:iam::ACCOUNT:user/username\n \n # 3. Replace with specific AWS managed policies\n aws iam detach-user-policy \\\n  --user-name username \\\n  --policy-arn arn:aws:iam::aws:policy/PowerUserAccess\n \n aws iam attach-user-policy \\\n  --user-name username \\\n  --policy-arn arn:aws:iam::aws:policy/AmazonEC2FullAccess"
+}

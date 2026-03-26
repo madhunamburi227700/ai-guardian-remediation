@@ -1,0 +1,6 @@
+{
+    "id": "iam-lack-of-key-rotation-90-days_v002",
+    "context": "# 1. Create new access key for user\n aws iam create-access-key --user-name username\n \n # 2. Provide new key to user/application\n # Update applications/scripts with new key\n \n # 3. Test new key works\n aws sts get-caller-identity\n \n # 4. Deactivate old key\n aws iam update-access-key \\\n  --user-name username \\\n  --access-key-id AKIAOLD16DIGITID \\\n  --status Inactive\n \n # 5. Wait 24-48 hours, monitor for issues\n \n # 6. Delete old key\n aws iam delete-access-key \\\n  --user-name username \\\n  --access-key-id AKIAOLD16DIGITID",
+    "AWS CLI": "# Manual rotation process\n # Terraform typically doesn't manage user access keys\n # due to security concerns (storing secrets in state)\n \n # Create monitoring for key age\n resource \"aws_config_config_rule\" \"key_rotation\" {\n  name = \"access-keys-rotated\"\n \n  source {\n  owner = \"AWS\"\n  source_identifier = \"ACCESS_KEYS_ROTATED\"\n  }\n \n  input_parameters = jsonencode({\n  maxAccessKeyAge = \"90\"\n  })\n }\n \n # Alert on non-compliance\n resource \"aws_sns_topic\" \"key_rotation_alert\" {\n  name = \"access-key-rotation-required\"\n }",
+    "Terraform": "Automate key rotation notification"
+}

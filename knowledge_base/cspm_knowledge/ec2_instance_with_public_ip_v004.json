@@ -1,0 +1,6 @@
+{
+    "id": "ec2_instance_with_public_ip_v004",
+    "context": "The instance is a backend service.",
+    "AWS CLI": "Replace public IP with ALB / NLB\n\n1. Remove public IP from instance\n\n2. Place instance in private subnet\n\n3. Create ALB in public subnets\n\n4. Register instance as target\n\naws elbv2 register-targets \\\n  --target-group-arn arn:aws:elasticloadbalancing:... \\\n  --targets Id=i-xxxxxxxx",
+    "Terraform": ""
+}

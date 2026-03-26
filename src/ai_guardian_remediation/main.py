@@ -1,9 +1,8 @@
 from fastapi import FastAPI
-
 from fastapi.responses import JSONResponse
 import logging
 from ai_guardian_remediation.common.scheduler.core import schedule_tasks
-from ai_guardian_remediation.api import cve_remediation, sast_remediation
+from ai_guardian_remediation.api import cspm_remediation, cve_remediation, sast_remediation
 from contextlib import asynccontextmanager
 # from ai_guardian_remediation.storage.db import db
 
@@ -24,8 +23,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-app.include_router(cve_remediation.router)
 app.include_router(sast_remediation.router)
+app.include_router(cve_remediation.router)
+app.include_router(cspm_remediation.router)
 
 
 @app.get("/healthz")

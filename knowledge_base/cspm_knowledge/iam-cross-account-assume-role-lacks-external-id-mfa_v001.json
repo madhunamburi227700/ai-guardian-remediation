@@ -1,0 +1,6 @@
+{
+    "id": "iam-cross-account-assume-role-lacks-external-id-mfa_v001",
+    "context": "Cross-account role should have ExternalId and MFA",
+    "AWS CLI": "Add ExternalId condition to trust policy",
+    "Terraform": "Role is used for cross-account access"
+}

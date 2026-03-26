@@ -1,0 +1,6 @@
+{
+    "id": "iam-inline-policy-allows-passrole-all-resources_v002",
+    "context": "# 1. Get current inline policy\n aws iam get-role-policy \\\n  --role-name SpinnakerBakeRole \\\n  --policy-name inline-policy-name\n \n # 2. Update with restricted PassRole\n aws iam put-role-policy \\\n  --role-name SpinnakerBakeRole \\\n  --policy-name inline-policy-name \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"iam:PassRole\",\n  \"Resource\": [\n  \"arn:aws:iam::*:role/specific-role-name\",\n  \"arn:aws:iam::*:role/another-specific-role\"\n  ]\n  }]\n  }'",
+    "AWS CLI": "resource \"aws_iam_role_policy\" \"passrole_restricted\" {\n  name = \"passrole-policy\"\n  role = aws_iam_role.example.id\n \n  policy = jsonencode({\n  Version = \"2012-10-17\"\n  Statement = [{\n  Effect = \"Allow\"\n  Action = \"iam:PassRole\"\n  Resource = [\n  \"arn:aws:iam::*:role/specific-role-name\",\n  \"arn:aws:iam::*:role/another-role\"\n  ]\n  }]\n  })\n }",
+    "Terraform": "Move to managed policy with conditions"
+}

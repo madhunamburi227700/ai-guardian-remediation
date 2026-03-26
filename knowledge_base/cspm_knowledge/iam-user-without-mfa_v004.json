@@ -1,0 +1,6 @@
+{
+    "id": "iam-user-without-mfa_v004",
+    "context": "Monitor MFA compliance with AWS Config",
+    "AWS CLI": "Automated compliance monitoring",
+    "Terraform": "# 1. Enable AWS Config rule for MFA\n aws configservice put-config-rule \\\n  --config-rule '{\n  \"ConfigRuleName\": \"iam-user-mfa-enabled\",\n  \"Source\": {\n  \"Owner\": \"AWS\",\n  \"SourceIdentifier\": \"IAM_USER_MFA_ENABLED\"\n  }\n  }'\n \n # 2. Create SNS topic for alerts\n aws sns create-topic --name MFAComplianceAlerts\n \n # 3. Subscribe security team\n aws sns subscribe \\\n  --topic-arn arn:aws:sns:region:ACCOUNT:MFAComplianceAlerts \\\n  --protocol email \\\n  --notification-endpoint security@example.com\n \n # 4. Create EventBridge rule for non-compliance\n aws events put-rule \\\n  --name MFANonCompliance \\\n  --event-pattern '{\n  \"source\": [\"aws.config\"],\n  \"detail-type\": [\"Config Rules Compliance Change\"],\n  \"detail\": {\n  \"configRuleName\": [\"iam-user-mfa-enabled\"],\n  \"newEvaluationResult\": {\n  \"complianceType\": [\"NON_COMPLIANT\"]\n  }\n  }\n  }'\n \n # 5. Add SNS target\n aws events put-targets \\\n  --rule MFANonCompliance \\\n  --targets Id=1,Arn=arn:aws:sns:region:ACCOUNT:MFAComplianceAlerts\n \n # 6. Users must still enable MFA manually (Sol 1)"
+}

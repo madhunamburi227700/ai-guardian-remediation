@@ -1,0 +1,6 @@
+{
+    "id": "iam-inline-policy-allows-passrole-all-resources_v001",
+    "context": "Inline policy allows iam:PassRole on *",
+    "AWS CLI": "Restrict PassRole to specific roles",
+    "Terraform": "Service needs to pass specific roles only"
+}

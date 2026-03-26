@@ -1,0 +1,6 @@
+{
+    "id": "elbv2_load_balancer_allowing_cleartext_http_v003",
+    "context": "1. Request SSL certificate\n 2. Create HTTPS listener (port 443)\n 3. Configure SSL policy (TLS 1.2+)\n 4. Redirect HTTP to HTTPS\n 5. Test endpoints",
+    "AWS CLI": "",
+    "Terraform": ""
+}

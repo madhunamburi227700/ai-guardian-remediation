@@ -1,0 +1,6 @@
+{
+    "id": "iam-root-account-used-recently_v004",
+    "context": "Implement root account monitoring",
+    "AWS CLI": "Automated alerting and response",
+    "Terraform": "# 1. Create SNS topic for security alerts\n aws sns create-topic --name RootAccountAlerts\n \n # 2. Subscribe security team\n aws sns subscribe \\\n  --topic-arn arn:aws:sns:region:ACCOUNT:RootAccountAlerts \\\n  --protocol email \\\n  --notification-endpoint security@example.com\n \n # 3. Create EventBridge rule for root activity\n aws events put-rule \\\n  --name RootAccountActivity \\\n  --event-pattern '{\n  \"detail-type\": [\"AWS API Call via CloudTrail\"],\n  \"detail\": {\n  \"userIdentity\": {\n  \"type\": [\"Root\"]\n  }\n  }\n  }'\n \n # 4. Add SNS target\n aws events put-targets \\\n  --rule RootAccountActivity \\\n  --targets \"Id\"=\"1\",\"Arn\"=\"arn:aws:sns:region:ACCOUNT:RootAccountAlerts\"\n \n # 5. Enable AWS Config rule\n aws configservice put-config-rule \\\n  --config-rule file://root-mfa-rule.json"
+}

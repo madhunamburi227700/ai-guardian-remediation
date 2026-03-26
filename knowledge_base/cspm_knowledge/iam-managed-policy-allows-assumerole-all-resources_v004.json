@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-assumerole-all-resources_v004",
+    "context": "Use permission boundaries",
+    "AWS CLI": "Prevent role assumption privilege escalation",
+    "Terraform": "# 1. Create permission boundary\n aws iam create-policy \\\n  --policy-name AssumeRoleBoundary \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"sts:AssumeRole\",\n  \"Resource\": \"arn:aws:iam::*:role/approved-roles/*\"\n  }]\n  }'\n \n # 2. Apply to users/roles\n aws iam put-user-permissions-boundary \\\n  --user-name username \\\n  --permissions-boundary arn:aws:iam::ACCOUNT:policy/AssumeRoleBoundary\n \n # 3. Update policy to be more restrictive\n aws iam create-policy-version \\\n  --policy-arn arn:aws:iam::ACCOUNT:policy/ec2-access \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"sts:AssumeRole\",\n  \"Resource\": \"arn:aws:iam::ACCOUNT:role/approved-roles/*\"\n  }]\n  }' \\\n  --set-as-default"
+}

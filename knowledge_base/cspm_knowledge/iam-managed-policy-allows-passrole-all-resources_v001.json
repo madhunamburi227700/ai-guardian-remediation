@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-passrole-all-resources_v001",
+    "context": "Managed policy allows iam:PassRole on *",
+    "AWS CLI": "Restrict PassRole to specific roles",
+    "Terraform": "Policy needs to pass specific roles"
+}

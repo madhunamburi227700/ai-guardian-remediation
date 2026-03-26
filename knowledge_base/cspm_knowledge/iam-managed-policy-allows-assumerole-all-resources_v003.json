@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-assumerole-all-resources_v003",
+    "context": "Require MFA and source IP restrictions",
+    "AWS CLI": "# Add MFA and other conditions\n aws iam create-policy-version \\\n  --policy-arn arn:aws:iam::ACCOUNT:policy/ec2-access \\\n  --policy-document '{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [{\n  \"Effect\": \"Allow\",\n  \"Action\": \"sts:AssumeRole\",\n  \"Resource\": \"arn:aws:iam::ACCOUNT:role/sensitive-*\",\n  \"Condition\": {\n  \"Bool\": {\"aws:MultiFactorAuthPresent\": \"true\"},\n  \"IpAddress\": {\"aws:SourceIp\": [\"203.0.113.0/24\"]}\n  }\n  }]\n  }' \\\n  --set-as-default",
+    "Terraform": "resource \"aws_iam_policy\" \"assumerole_conditional\" {\n  name = \"AssumeRoleConditional\"\n \n  policy = jsonencode({\n  Version = \"2012-10-17\"\n  Statement = [{\n  Effect = \"Allow\"\n  Action = \"sts:AssumeRole\"\n  Resource = \"arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/sensitive-*\"\n  Condition = {\n  Bool = {\n  \"aws:MultiFactorAuthPresent\" = \"true\"\n  }\n  IpAddress = {\n  \"aws:SourceIp\" = [\"203.0.113.0/24\"]\n  }\n  }\n  }]\n  })\n }"
+}

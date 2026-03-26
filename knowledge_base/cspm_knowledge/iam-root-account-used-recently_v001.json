@@ -1,0 +1,6 @@
+{
+    "id": "iam-root-account-used-recently_v001",
+    "context": "Root account used within last 24 hours",
+    "AWS CLI": "Investigate root account usage",
+    "Terraform": "Ensure root account is only for emergencies"
+}

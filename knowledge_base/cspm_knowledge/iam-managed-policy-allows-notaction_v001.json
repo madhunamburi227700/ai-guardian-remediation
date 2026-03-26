@@ -1,0 +1,6 @@
+{
+    "id": "iam-managed-policy-allows-notaction_v001",
+    "context": "Managed policy uses NotAction",
+    "AWS CLI": "Replace NotAction with explicit Allow actions",
+    "Terraform": "Policy needs to deny specific actions only"
+}
