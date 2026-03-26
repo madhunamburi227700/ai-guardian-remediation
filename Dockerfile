@@ -33,6 +33,7 @@ WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
+COPY knowledge_base/ ./knowledge_base/
 COPY README.md .
 
 # Change ownership before creating venv and installing packages
