@@ -25,15 +25,12 @@ from langfuse import get_client
  
 langfuse = get_client()
  
-# Verify connection
-if langfuse.auth_check():
-    print("Langfuse client is authenticated and ready!")
-else:
-    print("Authentication failed. Please check your credentials and host.")
-
-
-configure_claude_agent_sdk()
-
+if settings.TRACE_TO_LANGFUSE:
+    if langfuse.auth_check():
+        logging.info("Langfuse client is authenticated and ready!")
+        configure_claude_agent_sdk()
+    else:
+        logging.error("Authentication failed. Please check your credentials and host.")
 
 
 class ClaudeCodeSASTAgent(SASTRemediationAgent):

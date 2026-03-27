@@ -35,13 +35,12 @@ logger = logging.getLogger(__name__)
 
 langfuse = get_client()
  
-if langfuse.auth_check():
-    print("Langfuse client is authenticated and ready!")
-else:
-    print("Authentication failed. Please check your credentials and host.")
-
-
-configure_claude_agent_sdk()
+if settings.TRACE_TO_LANGFUSE:
+    if langfuse.auth_check():
+        logging.info("Langfuse client is authenticated and ready!")
+        configure_claude_agent_sdk()
+    else:
+        logging.error("Authentication failed. Please check your credentials and host.")
 
 @tool(
     "read_knowledge_base_file",

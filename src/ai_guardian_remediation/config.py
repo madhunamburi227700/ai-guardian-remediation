@@ -18,6 +18,7 @@ class Settings:
     CSPM_RAG_ENABLED = os.getenv("CSPM_RAG_ENABLED", "false").lower() == "true"
     CSPM_MCP_BASE_URL = os.getenv("CSPM_MCP_BASE_URL", "http://localhost:8082")
     CSPM_MCP_TIMEOUT_SECONDS = int(os.getenv("CSPM_MCP_TIMEOUT_SECONDS", "30"))
+    TRACE_TO_LANGFUSE = os.getenv("TRACE_TO_LANGFUSE", "false").lower() == "true"
 
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
