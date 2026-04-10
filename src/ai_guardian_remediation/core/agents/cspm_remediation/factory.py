@@ -19,6 +19,10 @@ def get_cspm_agent(
     line_number: int,
     networkmap: str = "",
     blast_radius: str = "",
+    context: str = None,
+    resource_id: str = "",
+    affected_resource: str = "",
+    details: str = "",
 ):
     cspm_remediator = import_cspm_remediator(provider)
     return cspm_remediator(
@@ -29,4 +33,8 @@ def get_cspm_agent(
         line_number=line_number,
         networkmap=networkmap,
         blast_radius=blast_radius,
+        context=context,
+        resource_id=resource_id,
+        affected_resource=affected_resource,
+        details=details,
     )

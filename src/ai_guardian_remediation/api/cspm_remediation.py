@@ -17,22 +17,28 @@ router = APIRouter(prefix="/cspm-remediation", tags=["cspm-remediation"])
 class CSPMRemediationRequest(BaseModel):
 
     id: Optional[str] = None
+    hub_id: Optional[str] = None
     vulnerability_id: Optional[str] = None
     session_id: Optional[str] = None
-    token: str
-    platform: str
-    organization: str
-    repository: str
-    branch: str
-    rule: str
-    rule_message: str
-    file_path: str
-    line_no: int
+    token: Optional[str] = None
+    platform: Optional[str] = None
+    organization: Optional[str] = None
+    repository: Optional[str] = None
+    branch: Optional[str] = None
+    rule: Optional[str] = None
+    rule_message: Optional[str] = None
+    file_path: Optional[str] = None
+    line_no: Optional[int] = None
     message_type: Literal["start_generate", "start_apply", "followup"] = "start_generate"
     user_message: Optional[str] = None
     user_email: Optional[str] = None
-    artifact_sha: str
-    commit_sha: str
+    artifact_sha: Optional[str] = None
+    commit_sha: Optional[str] = None
+    item_id: Optional[str] = None
+    cloud_provider: Optional[str] = None
+    cloud_name: Optional[str] = None
+    affected_resource: Optional[str] = None
+    details: Optional[str] = None  # JSON string of all resource data
 
     @field_validator("session_id")
     def empty_string_to_none(cls, v):
@@ -42,15 +48,21 @@ class CSPMRemediationRequest(BaseModel):
 
 
 @router.post("/v1/fix")
-async def cspm_remediation(input: CSPMRemediationRequest):
+async def cspm_remediation(
+    input: CSPMRemediationRequest,
+    context: Optional[Literal["cloud", "code"]] = None,
+):
     if not settings.CSPM_ENABLED:
         raise HTTPException(status_code=403, detail="CSPM remediation is disabled")
     logger.info(
-        "CSPM remediation request: id=%s vuln_id=%s artifact_sha=%s commit_sha=%s sess_id=%s",
+        "CSPM remediation request: id=%s hub_id=%s vuln_id=%s artifact_sha=%s "
+        "commit_sha=%s item_id=%s sess_id=%s",
         input.id,
+        input.hub_id,
         input.vulnerability_id,
         input.artifact_sha,
         input.commit_sha,
+        input.item_id,
         input.session_id,
     )
     try:
@@ -66,9 +78,16 @@ async def cspm_remediation(input: CSPMRemediationRequest):
             git_token=input.token,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
+            hub_id=input.hub_id,
             user_email=input.user_email,
             artifact_sha=input.artifact_sha,
             commit_sha=input.commit_sha,
+            item_id=input.item_id,
+            cloud_provider=input.cloud_provider,
+            cloud_name=input.cloud_name,
+            affected_resource=input.affected_resource,
+            details=input.details,
+            context=context,
         )
         return StreamingResponse(
             service.generate_fix(

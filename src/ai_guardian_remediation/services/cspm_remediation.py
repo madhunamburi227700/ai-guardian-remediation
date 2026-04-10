@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 from typing import Dict, Optional
@@ -39,35 +40,58 @@ class CSPMRemediationService:
         artifact_sha: str,
         commit_sha: str,
         remediation_id: str = None,
+        hub_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        item_id: Optional[str] = None,
+        cloud_provider: Optional[str] = None,
+        cloud_name: Optional[str] = None,
+        affected_resource: Optional[str] = None,
+        details: Optional[str] = None,
+        context: Optional[str] = None,
     ):
-        self.git_remote_url = generate_repo_url(platform, organization, repository)
-        self.branch = branch
-        self.git_token = git_token
-        self.file_path = file_path
         self.rule = rule
         self.rule_message = rule_message
         self.line_no = line_no
+        self.file_path = file_path
         self.remediation_id = remediation_id
+        self.hub_id = hub_id
         self.vulnerability_id = vulnerability_id
         self.artifact_sha = artifact_sha or ""
         self.commit_sha = commit_sha or ""
-        self.clone_path = self._get_cloned_path(
-            branch, rule, file_path, line_no, vulnerability_id, remediation_id
-        )
+        self.resource_id = item_id or ""
+        self.cloud_provider = cloud_provider or ""
+        self.cloud_name = cloud_name or ""
+        self.affected_resource = affected_resource or ""
+        self.details = details or ""
+        self.context = context  # "cloud" | "code" | None
 
-        # Git operations
-        self.git_manager = GitRepoManager(
-            repo_url=self.git_remote_url,
-            branch=branch,
-            clone_path=self.clone_path,
-            token=git_token,
-        )
+        # Cloud-only flow: no git operations needed
+        if self.context == "cloud":
+            self.git_remote_url = ""
+            self.branch = branch
+            self.clone_path = ""
+            self.git_manager = None
+        else:
+            self.git_remote_url = generate_repo_url(platform, organization, repository)
+            self.branch = branch
+            self.clone_path = self._get_cloned_path(
+                branch, rule, file_path, line_no, vulnerability_id, remediation_id
+            )
+            self.git_manager = GitRepoManager(
+                repo_url=self.git_remote_url,
+                branch=branch,
+                clone_path=self.clone_path,
+                token=git_token,
+            )
 
-    # ── Live fetch chain (SSD CSPM MCP) ──────────────────────────────────────
+    # ── Network map flow (artifact_sha based) ─────────────────────────────────
 
     def _can_fetch_networkmap(self) -> bool:
-        return bool(settings.CSPM_MCP_BASE_URL and self.artifact_sha)
+        return bool(
+            settings.CSPM_MCP_BASE_URL
+            and self.artifact_sha
+            and self.context != "cloud"
+        )
 
     def _extract_resource_params(self, networkmap_response: NetworkMapResponse) -> Dict[str, str]:
         """Extract cloudProvider, cloudAccountName and first resource id from network map."""
@@ -77,7 +101,6 @@ class CSPMRemediationService:
         dep = networkmap_response.data.deployments[0]
         params["cloudProvider"] = dep.cloudProvider
         params["cloudAccountName"] = dep.cloudAccountName
-        # Extract first resource id from graph for blast-radius call
         if dep.graph and dep.graph.id:
             params["resourceId"] = dep.graph.id
         return params
@@ -93,10 +116,8 @@ class CSPMRemediationService:
     def _fetch_blast_radius_sync(self, resource_params: Dict[str, str]) -> str:
         try:
             client = CspmMcpClient()
-            # Extract first resource id from fetched resources if available
-            resource_id = resource_params.get("resourceId") or None
             params = GetCSPMResourceBlastRadiusParams(
-                id=resource_id,
+                id=resource_params.get("resourceId"),
                 cloudProvider=resource_params.get("cloudProvider"),
                 cloudAccountName=resource_params.get("cloudAccountName"),
                 maxDepth=3,
@@ -105,6 +126,17 @@ class CSPMRemediationService:
         except CspmMcpClientError as e:
             logger.warning("CSPM MCP blast-radius fetch failed: %s", e)
             return ""
+
+    # ── Cloud-only flow (resource_id based) ───────────────────────────────────
+
+    def _can_fetch_blast_radius_direct(self) -> bool:
+        return bool(
+            settings.CSPM_MCP_BASE_URL
+            and self.resource_id
+            and self.context == "cloud"
+        )
+
+
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -132,21 +164,24 @@ class CSPMRemediationService:
     ):
         streamer = EventStreamer()
         try:
-            if message_type == "start_generate" and self.git_manager:
-                yield streamer.emit("debug", f"Cloning repo {self.git_remote_url}")
-                is_cloned = self.git_manager.clone_repo()
-                if not is_cloned:
-                    raise Exception("Repository could not be cloned. Check URL or access rights.")
-                yield streamer.emit("debug", "Repo cloned successfully")
+            # ── Code flow: clone repo ─────────────────────────────────────────
+            if self.context != "cloud":
+                if message_type == "start_generate" and self.git_manager:
+                    yield streamer.emit("debug", f"Cloning repo {self.git_remote_url}")
+                    is_cloned = self.git_manager.clone_repo()
+                    if not is_cloned:
+                        raise Exception("Repository could not be cloned. Check URL or access rights.")
+                    yield streamer.emit("debug", "Repo cloned successfully")
 
-            if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
-                raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
+                if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
+                    raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
 
-            # ── Fetch infrastructure context from CSPM MCP ────────────────────
+            # ── Fetch infrastructure context ──────────────────────────────────
             networkmap = ""
             blast_radius = ""
 
             if self._can_fetch_networkmap():
+                # Standard flow: networkmap → resource params → blast radius
                 yield streamer.emit("debug", "Fetching infrastructure context from CSPM MCP...")
                 try:
                     nm_resp = await asyncio.to_thread(self._fetch_networkmap_sync)
@@ -162,6 +197,23 @@ class CSPMRemediationService:
                     logger.warning("Live fetch from CSPM MCP failed: %s", e)
                     yield streamer.emit("debug", f"Infrastructure fetch failed: {e}. Proceeding without context.")
 
+            elif self._can_fetch_blast_radius_direct():
+                # Cloud flow: fetch blast radius directly using resource_id
+                yield streamer.emit("debug", "Fetching blast radius for cloud remediation...")
+                try:
+                    blast_radius = await asyncio.to_thread(self._fetch_blast_radius_sync, {
+                        "resourceId": self.resource_id,
+                        "cloudProvider": self.cloud_provider,
+                        "cloudAccountName": self.cloud_name,
+                    })
+                    if blast_radius:
+                        yield streamer.emit("debug", "Blast radius fetched")
+                    else:
+                        yield streamer.emit("debug", "Blast radius fetch returned empty. Proceeding with details only.")
+                except Exception as e:
+                    logger.warning("Direct blast-radius fetch failed: %s", e)
+                    yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
+
             agent = get_cspm_agent(
                 provider=settings.REMEDIATION_AGENT,
                 clone_path=self.clone_path,
@@ -171,6 +223,10 @@ class CSPMRemediationService:
                 line_number=self.line_no,
                 networkmap=networkmap,
                 blast_radius=blast_radius,
+                context=self.context,
+                resource_id=self.resource_id,
+                affected_resource=self.affected_resource,
+                details=self.details,
             )
 
             async for data in agent.generate_fix(

@@ -54,6 +54,7 @@ class GetCSPMResourceBlastRadiusParams:
     maxDepth: Optional[int] = None
     cloudProvider: Optional[str] = None
     cloudAccountName: Optional[str] = None
+    resourceType: Optional[str] = None
 
     def to_query(self) -> Dict[str, str]:
         q: Dict[str, str] = {}
@@ -65,6 +66,8 @@ class GetCSPMResourceBlastRadiusParams:
             q["cloudProvider"] = self.cloudProvider
         if self.cloudAccountName:
             q["cloudAccountName"] = self.cloudAccountName
+        if self.resourceType:
+            q["resourceType"] = self.resourceType
         return q
 
 

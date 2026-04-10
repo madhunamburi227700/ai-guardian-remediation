@@ -18,6 +18,8 @@ from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.core.agents.cspm_remediation.base import CSPMRemediationAgent
 from ai_guardian_remediation.core.agents.cspm_remediation.claude_code.prompts import (
     AGENT_SYSTEM_PROMPT,
+    CLOUD_AGENT_SYSTEM_PROMPT,
+    CLOUD_REMEDIATION_PROMPT,
     REMEDIATION_PROMPT,
 )
 from ai_guardian_remediation.core.agents.cspm_remediation.claude_code.context import CONTEXT
@@ -83,6 +85,10 @@ class ClaudeCodeCSPMAgent(CSPMRemediationAgent):
         clone_path: str = None,
         networkmap: str = "",
         blast_radius: str = "",
+        context: str = None,
+        resource_id: str = "",
+        affected_resource: str = "",
+        details: str = "",
     ):
         self.rule = rule
         self.rule_message = rule_message or ""
@@ -91,8 +97,14 @@ class ClaudeCodeCSPMAgent(CSPMRemediationAgent):
         self.clone_path = clone_path or ""
         self.networkmap = networkmap or ""
         self.blast_radius = blast_radius or ""
+        self.context = context
+        self.resource_id = resource_id or ""
+        self.affected_resource = affected_resource or ""
+        self.details = details or ""
 
     def _build_prompt(self) -> str:
+        if self.context == "cloud":
+            return self._build_cloud_prompt()
         parts = []
         if self.networkmap:
             parts.append(f"# === NETWORK MAP ===\n{auto_to_triples(self.networkmap)}")
@@ -102,6 +114,17 @@ class ClaudeCodeCSPMAgent(CSPMRemediationAgent):
         return REMEDIATION_PROMPT.format(
             finding_triples=finding_to_triples(self.rule, self.rule_message, self.file_path, self.line_no),
             infrastructure_context=infrastructure_context,
+            context=self._find_context(self.rule)
+        )
+
+    def _build_cloud_prompt(self) -> str:
+        blast_radius_context = auto_to_triples(self.blast_radius) if self.blast_radius else "(no blast radius data provided)"
+        return CLOUD_REMEDIATION_PROMPT.format(
+            rule=self.rule,
+            resource_id=self.resource_id or "(not provided)",
+            affected_resource=self.affected_resource or "(not provided)",
+            details=self.details or "(not provided)",
+            blast_radius_context=blast_radius_context,
             context=self._find_context(self.rule)
         )
     
@@ -123,13 +146,20 @@ class ClaudeCodeCSPMAgent(CSPMRemediationAgent):
         if message_type == "start_generate":
             message = self._build_prompt()
 
-        cwd = Path(self.clone_path) if self.clone_path else Path(tempfile.gettempdir())
+        if self.context == "cloud":
+            cwd = Path(tempfile.gettempdir())
+            allowed_tools = ["mcp__knowledge_base__*"]
+            system_prompt = CLOUD_AGENT_SYSTEM_PROMPT
+        else:
+            cwd = Path(self.clone_path) if self.clone_path else Path(tempfile.gettempdir())
+            allowed_tools = ["Read", "Bash", "Glob", "Grep", "mcp__knowledge_base__*"]
+            system_prompt = AGENT_SYSTEM_PROMPT
 
         async with ClaudeSDKClient(
             options=ClaudeAgentOptions(
-                system_prompt=AGENT_SYSTEM_PROMPT,
+                system_prompt=system_prompt,
                 cwd=cwd,
-                allowed_tools=["Read", "Bash", "Glob", "Grep", "mcp__knowledge_base__*"],
+                allowed_tools=allowed_tools,
                 permission_mode="bypassPermissions",
                 resume=session_id,
                 model=settings.CLAUDE_CODE_MODEL,
