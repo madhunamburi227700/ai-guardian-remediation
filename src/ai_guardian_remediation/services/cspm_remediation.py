@@ -164,55 +164,58 @@ class CSPMRemediationService:
     ):
         streamer = EventStreamer()
         try:
-            # ── Code flow: clone repo ─────────────────────────────────────────
-            if self.context != "cloud":
-                if message_type == "start_generate" and self.git_manager:
-                    yield streamer.emit("debug", f"Cloning repo {self.git_remote_url}")
-                    is_cloned = self.git_manager.clone_repo()
-                    if not is_cloned:
-                        raise Exception("Repository could not be cloned. Check URL or access rights.")
-                    yield streamer.emit("debug", "Repo cloned successfully")
-
-                if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
-                    raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
-
             # ── Fetch infrastructure context ──────────────────────────────────
             networkmap = ""
             blast_radius = ""
+            
+            if message_type == "start_generate":
+                # ── Code flow: clone repo ─────────────────────────────────────────
+                if self.context != "cloud":
+                    if self.git_manager:
+                        yield streamer.emit("debug", f"Cloning repo {self.git_remote_url}")
+                        is_cloned = self.git_manager.clone_repo()
+                        if not is_cloned:
+                            raise Exception("Repository could not be cloned. Check URL or access rights.")
+                        yield streamer.emit("debug", "Repo cloned successfully")
 
-            if self._can_fetch_networkmap():
-                # Standard flow: networkmap → resource params → blast radius
-                yield streamer.emit("debug", "Fetching infrastructure context from CSPM MCP...")
-                try:
-                    nm_resp = await asyncio.to_thread(self._fetch_networkmap_sync)
-                    if nm_resp:
-                        networkmap = nm_resp.model_dump_json()
-                        resource_params = self._extract_resource_params(nm_resp)
-                        if resource_params:
-                            blast_radius = await asyncio.to_thread(
-                                self._fetch_blast_radius_sync, resource_params
-                            )
-                    yield streamer.emit("debug", "Infrastructure context fetched")
-                except Exception as e:
-                    logger.warning("Live fetch from CSPM MCP failed: %s", e)
-                    yield streamer.emit("debug", f"Infrastructure fetch failed: {e}. Proceeding without context.")
+                    if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
+                        raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
 
-            elif self._can_fetch_blast_radius_direct():
-                # Cloud flow: fetch blast radius directly using resource_id
-                yield streamer.emit("debug", "Fetching blast radius for cloud remediation...")
-                try:
-                    blast_radius = await asyncio.to_thread(self._fetch_blast_radius_sync, {
-                        "resourceId": self.resource_id,
-                        "cloudProvider": self.cloud_provider,
-                        "cloudAccountName": self.cloud_name,
-                    })
-                    if blast_radius:
-                        yield streamer.emit("debug", "Blast radius fetched")
-                    else:
-                        yield streamer.emit("debug", "Blast radius fetch returned empty. Proceeding with details only.")
-                except Exception as e:
-                    logger.warning("Direct blast-radius fetch failed: %s", e)
-                    yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
+
+
+                if self._can_fetch_networkmap():
+                    # Standard flow: networkmap → resource params → blast radius
+                    yield streamer.emit("debug", "Fetching infrastructure context from CSPM MCP...")
+                    try:
+                        nm_resp = await asyncio.to_thread(self._fetch_networkmap_sync)
+                        if nm_resp:
+                            networkmap = nm_resp.model_dump_json()
+                            resource_params = self._extract_resource_params(nm_resp)
+                            if resource_params:
+                                blast_radius = await asyncio.to_thread(
+                                    self._fetch_blast_radius_sync, resource_params
+                                )
+                        yield streamer.emit("debug", "Infrastructure context fetched")
+                    except Exception as e:
+                        logger.warning("Live fetch from CSPM MCP failed: %s", e)
+                        yield streamer.emit("debug", f"Infrastructure fetch failed: {e}. Proceeding without context.")
+
+                elif self._can_fetch_blast_radius_direct():
+                    # Cloud flow: fetch blast radius directly using resource_id
+                    yield streamer.emit("debug", "Fetching blast radius for cloud remediation...")
+                    try:
+                        blast_radius = await asyncio.to_thread(self._fetch_blast_radius_sync, {
+                            "resourceId": self.resource_id,
+                            "cloudProvider": self.cloud_provider,
+                            "cloudAccountName": self.cloud_name,
+                        })
+                        if blast_radius:
+                            yield streamer.emit("debug", "Blast radius fetched")
+                        else:
+                            yield streamer.emit("debug", "Blast radius fetch returned empty. Proceeding with details only.")
+                    except Exception as e:
+                        logger.warning("Direct blast-radius fetch failed: %s", e)
+                        yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
 
             agent = get_cspm_agent(
                 provider=settings.REMEDIATION_AGENT,
