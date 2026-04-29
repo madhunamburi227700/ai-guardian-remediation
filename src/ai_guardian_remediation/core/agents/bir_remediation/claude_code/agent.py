@@ -1,0 +1,107 @@
+from ai_guardian_remediation.core.agents.bir_remediation.base import BIRRemediationAgent
+
+import logging
+
+from claude_agent_sdk import (
+    ClaudeSDKClient,
+    ClaudeAgentOptions,
+    AssistantMessage,
+    SystemMessage,
+    ResultMessage,
+    TextBlock,
+    ThinkingBlock
+)
+
+from ai_guardian_remediation.core.agents.bir_remediation.claude_code.prompts import (
+    AGENT_SYSTEM_PROMPT,
+    REMEDIATION_PROMPT
+)
+from ai_guardian_remediation.config import settings
+from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
+from langfuse import get_client
+ 
+langfuse = get_client()
+ 
+# Verify connection
+if langfuse.auth_check():
+    print("Langfuse client is authenticated and ready!")
+else:
+    print("Authentication failed. Please check your credentials and host.")
+
+
+configure_claude_agent_sdk()
+
+class ClaudeCode(BIRRemediationAgent):
+    
+    def _build_prompt(self, dockerfile, vulnerability) -> str:
+        return REMEDIATION_PROMPT.format(
+            dockerfile=dockerfile,
+            vulnerability=vulnerability,
+        )
+
+    async def solutionize(
+        self,
+        session: str = None,
+        dockerfile: str = None,
+        vulnerability: str = None,
+        message_type: str = None,
+        input_message: str = None,
+    ):
+        message = input_message
+        if message_type == "start_generate":
+            message = self._build_prompt(dockerfile, vulnerability)
+
+        async with ClaudeSDKClient(
+            options=ClaudeAgentOptions(
+                system_prompt=AGENT_SYSTEM_PROMPT,
+                tools={"type": "preset", "preset": "claude_code"},
+                allowed_tools=["WebFetch", "WebSearch"],
+                disallowed_tools=["Read", "Write", "Bash"],
+                permission_mode="acceptEdits",
+                resume=session,
+                thinking={"type": "disabled"},
+                setting_sources=["user"],
+                model=settings.CLAUDE_CODE_MODEL,
+            )
+        ) as client:
+            await client.query(message)
+            async for data in self._receive_response(client=client):
+                yield data
+
+    async def _receive_response(self, client: ClaudeSDKClient):
+        message_count = 0
+        async for message in client.receive_response():
+            logging.info(f"Received message: {message}\n")
+            message_count += 1
+
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, TextBlock):
+                        data = {"type": "content", "content": block.text}
+                        yield data
+                    if isinstance(block, ThinkingBlock):
+                        yield {"type": "content", "subtype": "thinking", "content": block.thinking}
+
+
+            elif isinstance(message, SystemMessage):
+                data = {
+                    "type": "system",
+                    "subtype": message.subtype,
+                    "data": message.data,
+                }
+                yield data
+
+            elif isinstance(message, ResultMessage):
+                data = {
+                    "type": "result",
+                    "cost_usd": message.total_cost_usd,
+                    "duration_ms": message.duration_ms,
+                    "num_turns": message.num_turns,
+                    "session_id": message.session_id,
+                    "is_error": message.is_error,
+                }
+                yield data
+
+        logging.info(
+            f"Stream completed successfully - Processed {message_count} messages"
+        )
