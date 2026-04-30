@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
-from typing import Annotated, Optional, Literal, List
+from typing import Optional, Literal, List
 
 from ai_guardian_remediation.services.bir_remediation import (
     BIRRemediationService,
@@ -22,7 +22,7 @@ class FixRequest(BaseModel):
     version: str
     purl: str
     category: str
-    in_dockerfile: str
+    in_dockerfile: bool = True
     line_number: Optional[int] = None
     docker_instruction: Optional[str] = None
     vulnerabilities: List[dict]
@@ -47,7 +47,7 @@ router = APIRouter(prefix="/bir-remediation", tags=["bir-remediation"])
 @router.post("/v1/fix")
 async def fix(
     input: FixRequest,
-    mode: Annotated[ModeFix, Query()],
+    mode: ModeFix = Query(ModeFix.generate),
 ):
     logging.info(
         "Received request to remediate BIR using mode %s",

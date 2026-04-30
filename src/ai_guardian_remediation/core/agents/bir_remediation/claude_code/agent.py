@@ -1,6 +1,7 @@
 from ai_guardian_remediation.core.agents.bir_remediation.base import BIRRemediationAgent
 
 import logging
+from typing import Any
 
 from claude_agent_sdk import (
     ClaudeSDKClient,
@@ -19,6 +20,7 @@ from ai_guardian_remediation.core.agents.bir_remediation.claude_code.prompts imp
 from ai_guardian_remediation.config import settings
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
+
  
 langfuse = get_client()
  
@@ -43,7 +45,7 @@ class ClaudeCode(BIRRemediationAgent):
         self,
         session: str = None,
         dockerfile: str = None,
-        vulnerability: str = None,
+        vulnerability: Any = None,
         message_type: str = None,
         input_message: str = None,
     ):
@@ -70,6 +72,8 @@ class ClaudeCode(BIRRemediationAgent):
 
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0
+        yield {"type": "content", "content": "Analyzing the request"}
+        
         async for message in client.receive_response():
             logging.info(f"Received message: {message}\n")
             message_count += 1

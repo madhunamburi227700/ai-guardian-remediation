@@ -25,7 +25,7 @@ class BIRRemediationService:
         version: str,
         purl: str,
         category: str,
-        in_dockerfile: str,
+        in_dockerfile: bool,
         vulnerabilities: List[dict],
         vulnerability_id: str,
         docker_instruction: Optional[str] = None,
@@ -40,7 +40,7 @@ class BIRRemediationService:
             "version": version,
             "purl": purl,
             "category": category,
-            "in_dockerfile": in_dockerfile,
+            "in_dockerfile": str(in_dockerfile),
             "line_number": line_number,
             "docker_instruction": docker_instruction,
             "vulnerabilities": vulnerabilities

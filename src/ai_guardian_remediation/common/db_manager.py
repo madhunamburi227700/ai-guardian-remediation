@@ -43,6 +43,10 @@ class DatabaseManager:
         if extra_fields is None:
             extra_fields = {}
 
+        if not vulnerability_id:
+            logging.error("Vulnerability ID is not defined skipping DB op.")
+            return
+
         # If remediation id  is provided, proceed using the id
         if remediation_id:
             if status == Status.STARTED:
@@ -51,7 +55,7 @@ class DatabaseManager:
                 )
             else:
                 if not self.remediation.get_remediation_by_id(remediation_id):
-                    logging.error(f"Remediation with id {remediation_id} not found.")
+                    logging.error(f"Remediation with id {remediation_id} not found skipping DB op.")
                     return
 
                 await self._update_remediation(remediation_id, status, extra_fields)
