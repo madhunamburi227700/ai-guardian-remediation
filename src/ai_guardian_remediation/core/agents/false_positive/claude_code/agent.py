@@ -1,0 +1,126 @@
+import os
+import re
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from claude_agent_sdk import (
+    ClaudeSDKClient,
+    ClaudeAgentOptions,
+    AssistantMessage,
+    ResultMessage,
+    TextBlock,
+)
+
+from ai_guardian_remediation.config import settings
+from ai_guardian_remediation.core.agents.false_positive.base import FalsePositiveAgent
+from ai_guardian_remediation.core.agents.false_positive.claude_code.prompts import (
+    AGENT_SYSTEM_PROMPT,
+    ANALYZE_PROMPT,
+)
+
+logger = logging.getLogger(__name__)
+
+# Strip the SSD semgrep unzip prefix (e.g. /tools/scanResult/unzipped-1234/) from paths.
+_UNZIP_PREFIX = re.compile(r"^/tools/scanResult/unzipped-\d+/")
+# Pull the last ```json ... ``` block, or fall back to the last bare [...] array.
+_JSON_BLOCK = re.compile(r"```json\s*(\[.*?\])\s*```", re.DOTALL)
+_JSON_ARRAY = re.compile(r"(\[.*\])", re.DOTALL)
+
+
+class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
+    def __init__(self, source_path: str):
+        self.source_path = source_path
+
+    @staticmethod
+    def _normalize_path(file_path: str) -> str:
+        return _UNZIP_PREFIX.sub("", os.path.normpath(file_path))
+
+    @staticmethod
+    def _findings_block(findings: list[dict[str, Any]]) -> str:
+        lines = []
+        for f in findings:
+            loc = f.get("location") or {}
+            line = f.get("line") or loc.get("line")
+            lines.append(
+                f"- finding_id: {f.get('finding_id')}\n"
+                f"  line: {line}\n"
+                f"  rule_name: {f.get('rule_name')}\n"
+                f"  rule_message: {f.get('rule_message')}"
+            )
+        return "\n".join(lines)
+
+    async def analyze_file(
+        self, file_path: str, findings: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if not findings:
+            return []
+
+        rel_path = self._normalize_path(file_path)
+        prompt = ANALYZE_PROMPT.format(
+            file_path=rel_path,
+            count=len(findings),
+            findings_block=self._findings_block(findings),
+        )
+
+        text_parts: list[str] = []
+        async with ClaudeSDKClient(
+            options=ClaudeAgentOptions(
+                system_prompt=AGENT_SYSTEM_PROMPT,
+                tools={"type": "preset", "preset": "claude_code"},
+                cwd=Path(self.source_path),
+                # Read-only: never modify source while analyzing.
+                disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit"],
+                allowed_tools=["Read", "Grep", "Glob", "Bash", "WebSearch", "WebFetch"],
+                permission_mode="bypassPermissions",
+                thinking={"type": "disabled"},
+                setting_sources=["user"],
+                model=settings.CLAUDE_CODE_MODEL,
+            )
+        ) as client:
+            await client.query(prompt)
+            async for message in client.receive_response():
+                if isinstance(message, AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, TextBlock):
+                            text_parts.append(block.text)
+                elif isinstance(message, ResultMessage):
+                    logger.info(
+                        "FP analysis for %s done: cost=%s turns=%s",
+                        rel_path, message.total_cost_usd, message.num_turns,
+                    )
+
+        return self._parse_verdicts("".join(text_parts), findings)
+
+    def _parse_verdicts(
+        self, text: str, findings: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Extract the JSON verdict array from the model output and reconcile it
+        against the findings we asked about (so every finding_id gets a verdict)."""
+        parsed: list[dict[str, Any]] = []
+        raw = None
+        m = _JSON_BLOCK.search(text) or _JSON_ARRAY.search(text)
+        if m:
+            try:
+                raw = json.loads(m.group(1))
+            except json.JSONDecodeError as exc:
+                logger.warning("Failed to parse FP verdict JSON: %s", exc)
+        by_id = {}
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict) and item.get("finding_id"):
+                    by_id[str(item["finding_id"])] = item
+
+        for f in findings:
+            fid = str(f.get("finding_id"))
+            v = by_id.get(fid, {})
+            parsed.append(
+                {
+                    "finding_id": fid,
+                    "false_positive": v.get("false_positive"),  # None => undetermined
+                    "fp_reasoning": v.get("reasoning"),
+                    "fp_confidence": v.get("confidence"),
+                }
+            )
+        return parsed
