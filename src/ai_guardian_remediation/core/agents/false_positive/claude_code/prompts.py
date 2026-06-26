@@ -14,16 +14,23 @@ HOW TO ANALYZE (reason about the real code, not just the rule name):
 - Intent markers: comments like "intentionally vulnerable" strongly indicate a TRUE positive.
 
 Concrete examples of correct reasoning (from real reviews):
-- Shell/command injection: if `github`/user values are used INSIDE double quotes in an `echo`/`run` step, the shell does not interpret special characters, so injection is not possible -> FALSE positive. Likewise a payload wrapped in single quotes is treated literally -> FALSE positive.
+- Shell/command injection in CI/CD: expressions may be expanded into the shell script before execution. Do not mark a finding false positive only because the scanner named `github.*` but the code uses another externally supplied CI/CD expression. Treat attacker-influenced contexts such as `github.event.*`, PR/issue titles or bodies, `github.head_ref`, `github.ref_name`, unconstrained `inputs.*`, and workflow_call inputs as potentially dangerous when directly interpolated into shell text. Treat `secrets.*`, `vars.*`, and `env.*` sourced from trusted repository configuration as trusted for command injection unless the code shows they derive from attacker input; these may still be secret-leakage concerns, but that is a different rule. Judge whether caller/control context proves the value is constrained, and whether it is safely passed through env vars, allowlisted, or otherwise neutralized. If caller/control context is unknown and direct shell interpolation could execute attacker-controlled shell syntax, default to TRUE positive with medium confidence.
 - SSRF / tainted-url-host: if a user-supplied URL is used to make a request with NO host validation/allowlist, an attacker can hit internal services (e.g. http://169.254.169.254) -> TRUE positive. If the host is hard-coded or validated against an allowlist -> FALSE positive.
 - Dockerfile missing-user: if there is no `USER` instruction (or the last user is root), the container runs as root -> TRUE positive.
 
-BE BALANCED: do not assume everything is a false positive. Mark FALSE only when the code shows it is genuinely not exploitable; mark TRUE when untrusted input reaches a sink without neutralization, or the unsafe condition really exists.
+DECISION RULE (apply consistently to every finding):
+Mark false_positive = true ONLY when the code gives you clear, specific evidence that the
+finding is not exploitable (e.g. the input is a hard-coded constant, the code is unreachable,
+or there is an explicit sanitizer/validation/allowlist on the path to the sink). If the
+evidence is ambiguous, the input's trust is unclear, or you cannot confirm safety, mark
+false_positive = false (treat it as a real issue). Never suppress a finding you are unsure
+about — defaulting to "real" is the safe, consistent choice and avoids hiding true vulnerabilities.
+Do NOT assume everything is a false positive.
 
 VERDICT VALUES:
-- false_positive = true  -> NOT exploitable (neutralized / unreachable / constant input / rule misfired).
-- false_positive = false -> a real, exploitable issue.
-- false_positive = null  -> you genuinely cannot determine it from the available code (explain why).
+- false_positive = true  -> CLEAR evidence it is NOT exploitable (constant input / unreachable / explicitly sanitized).
+- false_positive = false -> a real issue, OR safety could not be confirmed (the default when unsure).
+- false_positive = null  -> only when you literally could not read/inspect the relevant code at all.
 - confidence = "high" | "medium" | "low".
 - reasoning = a short, CONCRETE explanation grounded in the actual code: name the variable/flow, quote or describe the exact construct (e.g. the quoting, the missing validation), and state the mechanism that makes it safe or exploitable. Avoid generic statements.
 

@@ -215,14 +215,19 @@ class FalsePositiveService:
                 f["affects"] = (not fp) if fp is not None else None
                 f["reasoning"] = verdict.get("fp_reasoning")
 
-        # integrity check: enriched must equal original except for the new fields
-        check = copy.deepcopy(enriched)
-        for f in check.get("findings", []):
-            for k in ("affects", "reasoning"):
-                f.pop(k, None)
-        if check != original:
+        # integrity check: enriched must equal original except for the verdict fields.
+        # Strip the verdict fields from BOTH sides so re-processing an already-enriched
+        # file (e.g. a re-scan of the same object) still validates against its findings.
+        def _strip(rep):
+            r = copy.deepcopy(rep)
+            for f in r.get("findings", []):
+                for k in ("affects", "reasoning"):
+                    f.pop(k, None)
+            return r
+
+        if _strip(enriched) != _strip(original):
             logger.error(
-                "Enriched findings differ from original beyond the new fields for "
+                "Enriched findings differ from original beyond the verdict fields for "
                 "track %s; NOT uploading.", self.track_id,
             )
             return
