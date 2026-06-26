@@ -10,6 +10,7 @@ from ai_guardian_remediation.api import (
     cve_remediation,
     sast_remediation,
     bir_remediation,
+    false_positive as false_positive_api,
 )
 from ai_guardian_remediation.config import Settings
 
@@ -91,6 +92,7 @@ app.include_router(sast_remediation.router)
 app.include_router(cve_remediation.router)
 app.include_router(cspm_remediation.router)
 app.include_router(bir_remediation.router)
+app.include_router(false_positive_api.router)
 
 
 @app.get("/healthz")

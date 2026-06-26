@@ -16,17 +16,17 @@ from typing import Any
 
 
 def make_finding_key(
-    scan_id: str | None, finding: dict[str, Any], occurrence: int = 0
+    track_id: str | None, finding: dict[str, Any], occurrence: int = 0
 ) -> str:
-    """Deterministic key for a finding, unique per scan and per occurrence.
+    """Deterministic key for a finding, unique per run (track_id) and occurrence.
 
-    Includes ``scan_id`` so the same finding in different scans does not collide,
-    and ``occurrence`` so the same rule firing twice on the same file+line does
-    not collide within a scan.
+    Includes ``track_id`` (the unique FP-run id) so the same finding in different
+    runs does not collide, and ``occurrence`` so the same rule firing twice on the
+    same file+line does not collide within a run.
     """
     location = finding.get("location") or {}
     key_parts = [
-        str(scan_id or ""),
+        str(track_id or ""),
         str(finding.get("rule_name") or ""),
         str(location.get("file_path") or ""),
         str(location.get("line") or ""),
@@ -36,19 +36,19 @@ def make_finding_key(
 
 
 def make_finding_id(
-    scan_id: str | None, finding: dict[str, Any], occurrence: int = 0
+    track_id: str | None, finding: dict[str, Any], occurrence: int = 0
 ) -> str:
-    key = make_finding_key(scan_id, finding, occurrence)
+    key = make_finding_key(track_id, finding, occurrence)
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
-def group_findings_by_file(report: dict[str, Any], scan_id: str | None = None) -> dict[str, Any]:
+def group_findings_by_file(report: dict[str, Any], track_id: str | None = None) -> dict[str, Any]:
     findings = report.get("findings")
     if not isinstance(findings, list):
         raise ValueError("Input JSON must contain a top-level 'findings' list")
 
     grouped: dict[str, dict[str, Any]] = {}
-    # Track how many times each (scan, rule, file, line) has been seen so repeats
+    # Track how many times each (track, rule, file, line) has been seen so repeats
     # get a distinct occurrence index -> distinct finding_id.
     occurrences: dict[str, int] = {}
 
@@ -64,13 +64,13 @@ def group_findings_by_file(report: dict[str, Any], scan_id: str | None = None) -
         if not file_path:
             raise ValueError(f"Finding at index {index} is missing location.file_path")
 
-        base_key = make_finding_key(scan_id, finding, 0).rsplit("|", 1)[0]
+        base_key = make_finding_key(track_id, finding, 0).rsplit("|", 1)[0]
         occ = occurrences.get(base_key, 0)
         occurrences[base_key] = occ + 1
 
         file_path = str(file_path)
         finding_with_id = {
-            "finding_id": make_finding_id(scan_id, finding, occ),
+            "finding_id": make_finding_id(track_id, finding, occ),
             **finding,
         }
 

@@ -1,4 +1,4 @@
-"""SQLAlchemy model + data-access for the ``false_positive_detection`` table.
+"""SQLAlchemy model + data-access for the ``fp_detection`` table.
 
 Stores scan findings and their LLM-determined false-positive verdicts — one row
 per finding. SAST for V1; extensible to SCA later via ``scan_type`` (+ future
@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
@@ -20,10 +20,12 @@ from ai_guardian_remediation.storage.db.db import Base
 
 
 class FalsePositiveDetection(Base):
-    __tablename__ = "false_positive_detection"
+    __tablename__ = "fp_detection"
 
     finding_id = Column(String, primary_key=True)
-    scan_id = Column(String, nullable=False, index=True)
+    track_id = Column(
+        String, ForeignKey("fp_analysis.track_id"), nullable=False, index=True
+    )
     scan_type = Column(String, nullable=False, server_default="sast")
     rule_name = Column(String, nullable=False)
     rule_message = Column(Text, nullable=False)
@@ -43,15 +45,15 @@ class FalsePositiveDetection(Base):
 
 
 class SQLFalsePositiveDetection:
-    """Data-access helper for the false_positive_detection table."""
+    """Data-access helper for the fp_detection table."""
 
     def __init__(self, db_session: Session) -> None:
         self.session = db_session
 
     def insert_findings(
-        self, scan_id: str, findings: list[dict[str, Any]], scan_type: str = "sast"
+        self, track_id: str, findings: list[dict[str, Any]], scan_type: str = "sast"
     ) -> int:
-        """Bulk-insert findings for a scan (idempotent on finding_id).
+        """Bulk-insert findings for a run (idempotent on finding_id).
 
         Each ``finding`` dict is expected to carry: finding_id, rule_name,
         rule_message, file_path, line, and optionally cwe + a metadata blob.
@@ -65,7 +67,7 @@ class SQLFalsePositiveDetection:
             rows.append(
                 {
                     "finding_id": f["finding_id"],
-                    "scan_id": scan_id,
+                    "track_id": track_id,
                     "scan_type": scan_type,
                     "rule_name": f.get("rule_name"),
                     "rule_message": f.get("rule_message"),
@@ -84,7 +86,7 @@ class SQLFalsePositiveDetection:
             return result.rowcount if result.rowcount is not None else 0
         except Exception as exc:
             self.session.rollback()
-            logging.error("Failed to insert findings for scan %s: %s", scan_id, exc)
+            logging.error("Failed to insert findings for track %s: %s", track_id, exc)
             return 0
 
     def update_verdict(
@@ -109,18 +111,18 @@ class SQLFalsePositiveDetection:
             logging.error("Failed to update verdict for finding %s: %s", finding_id, exc)
             return None
 
-    def get_by_scan(self, scan_id: str) -> list[dict[str, Any]]:
-        """Return all findings (with verdicts) for a scan."""
+    def get_by_track(self, track_id: str) -> list[dict[str, Any]]:
+        """Return all findings (with verdicts) for a run."""
         try:
             rows = (
                 self.session.query(FalsePositiveDetection)
-                .filter_by(scan_id=scan_id)
+                .filter_by(track_id=track_id)
                 .all()
             )
             return [
                 {
                     "finding_id": r.finding_id,
-                    "scan_id": r.scan_id,
+                    "track_id": r.track_id,
                     "scan_type": r.scan_type,
                     "rule_name": r.rule_name,
                     "rule_message": r.rule_message,
@@ -137,16 +139,16 @@ class SQLFalsePositiveDetection:
                 for r in rows
             ]
         except Exception as exc:
-            logging.error("Failed to fetch findings for scan %s: %s", scan_id, exc)
+            logging.error("Failed to fetch findings for track %s: %s", track_id, exc)
             return []
 
 
-def ensure_false_positive_detection_schema(engine) -> None:
-    """Create the false_positive_detection table if it does not exist.
+def ensure_fp_detection_schema(engine) -> None:
+    """Create the fp_detection table if it does not exist.
 
     Idempotent — no-op when the table is already present.
     """
     try:
         FalsePositiveDetection.__table__.create(bind=engine, checkfirst=True)
     except Exception as exc:
-        logging.error("Failed to ensure false_positive_detection schema: %s", exc)
+        logging.error("Failed to ensure fp_detection schema: %s", exc)
