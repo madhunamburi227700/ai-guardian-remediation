@@ -7,10 +7,11 @@ import logging
 
 # TODO: Refactor to move the provider related stuff outside of this class
 class GitRepoManager:
-    def __init__(self, repo_url, clone_path, branch=None, token=None):
+    def __init__(self, repo_url, clone_path, branch=None, token=None, commit=None):
         self.repo_url = repo_url
         self.clone_path = clone_path
         self.token = token
+        self.commit = commit
         self.branch = branch or self.get_default_branch()
 
     def _git_exec(self, *args):
@@ -75,11 +76,31 @@ class GitRepoManager:
             self._git_exec(*cmd)
 
             logging.info(f"Repository successfully cloned to {self.clone_path}.")
+
+            if self.commit:
+                self._checkout_commit()
+
             return True
-        
+
         except Exception:
             logging.error(f"Failed to clone repository: (details hidden for security)")
-            return False   
+            return False
+
+    def _checkout_commit(self):
+        """Check out the exact scanned commit so finding line numbers line up with
+        the analyzed code. The shallow clone only contains the branch tip, so fetch
+        the specific sha first. Best-effort: on failure, log and stay on branch HEAD."""
+        try:
+            self._git_exec(
+                "-C", self.clone_path, "fetch", "--depth=1", "origin", self.commit
+            )
+            self._git_exec("-C", self.clone_path, "checkout", self.commit)
+            logging.info(f"Checked out commit {self.commit} in {self.clone_path}.")
+        except Exception:
+            logging.warning(
+                f"Could not checkout commit {self.commit} (details hidden); "
+                f"continuing on branch {self.branch} HEAD."
+            )
 
     def cleanup_repo(self):
         if os.path.exists(self.clone_path):

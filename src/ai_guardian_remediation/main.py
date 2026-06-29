@@ -68,6 +68,26 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Telemetry disabled")
 
+    # Ensure the false-positive detection tables exist (additive; no-op if present).
+    # Imported lazily so a DB-less deployment still starts.
+    from ai_guardian_remediation.storage.db.db import Session as _Session
+
+    if _Session is not None:
+        from ai_guardian_remediation.storage.db import db as _db
+        from ai_guardian_remediation.storage.db.fp_analysis import (
+            ensure_fp_analysis_schema,
+        )
+        from ai_guardian_remediation.storage.db.false_positive_detection import (
+            ensure_fp_detection_schema,
+        )
+
+        try:
+            ensure_fp_analysis_schema(_db.engine)
+            ensure_fp_detection_schema(_db.engine)
+            logger.info("False-positive detection schema ensured")
+        except Exception:
+            logger.exception("Failed to ensure false-positive detection schema")
+
     scheduler = schedule_tasks()
     logger.info("Scheduler started")
 

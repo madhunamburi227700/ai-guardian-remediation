@@ -65,6 +65,7 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
         )
 
         text_parts: list[str] = []
+        is_error = False
         async with ClaudeSDKClient(
             options=ClaudeAgentOptions(
                 system_prompt=AGENT_SYSTEM_PROMPT,
@@ -86,31 +87,53 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
                         if isinstance(block, TextBlock):
                             text_parts.append(block.text)
                 elif isinstance(message, ResultMessage):
+                    is_error = bool(getattr(message, "is_error", False))
                     logger.info(
-                        "FP analysis for %s done: cost=%s turns=%s",
-                        rel_path, message.total_cost_usd, message.num_turns,
+                        "FP analysis for %s done: cost=%s turns=%s is_error=%s",
+                        rel_path, message.total_cost_usd, message.num_turns, is_error,
                     )
 
-        return self._parse_verdicts("".join(text_parts), findings)
+        text = "".join(text_parts)
+        # The model call itself failed (e.g. bad model id / auth -> turns=1, cost=0).
+        # Fail loudly so the run is marked failed, instead of silently emitting nulls.
+        if is_error:
+            logger.error(
+                "FP agent errored for %s (model=%s). Output: %s",
+                rel_path, settings.CLAUDE_CODE_MODEL, text[:500],
+            )
+            raise RuntimeError(
+                f"FP agent error for {rel_path} (model={settings.CLAUDE_CODE_MODEL}): "
+                f"{text[:200] or 'no output'}"
+            )
+
+        return self._parse_verdicts(text, findings)
 
     def _parse_verdicts(
         self, text: str, findings: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Extract the JSON verdict array from the model output and reconcile it
-        against the findings we asked about (so every finding_id gets a verdict)."""
+        against the findings we asked about (so every finding_id gets a verdict).
+
+        Raises ValueError when the output has no usable verdict array (e.g. the
+        model returned prose or truncated JSON) so the run fails loudly rather
+        than silently marking every finding undetermined."""
         parsed: list[dict[str, Any]] = []
-        raw = None
         m = _JSON_BLOCK.search(text) or _JSON_ARRAY.search(text)
-        if m:
-            try:
-                raw = json.loads(m.group(1))
-            except json.JSONDecodeError as exc:
-                logger.warning("Failed to parse FP verdict JSON: %s", exc)
+        if not m:
+            raise ValueError("FP agent output contained no JSON verdict array")
+        try:
+            raw = json.loads(m.group(1))
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"FP agent output had unparseable JSON verdicts: {exc}"
+            ) from exc
+        if not isinstance(raw, list):
+            raise ValueError("FP agent JSON verdicts were not a list")
+
         by_id = {}
-        if isinstance(raw, list):
-            for item in raw:
-                if isinstance(item, dict) and item.get("finding_id"):
-                    by_id[str(item["finding_id"])] = item
+        for item in raw:
+            if isinstance(item, dict) and item.get("finding_id"):
+                by_id[str(item["finding_id"])] = item
 
         for f in findings:
             fid = str(f.get("finding_id"))

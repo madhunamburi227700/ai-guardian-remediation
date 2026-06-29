@@ -113,7 +113,7 @@ class FalsePositiveService:
         sql_findings = SQLFalsePositiveDetection(db)
         git_manager = GitRepoManager(
             repo_url=self.repository_url, clone_path=self.clone_path,
-            branch=self.branch, token=self.token,
+            branch=self.branch, token=self.token, commit=self.commit,
         )
         try:
             sql_analysis.update_status(
