@@ -9,7 +9,7 @@ load_dotenv()
 class Settings:
     DATABASE_URL = os.getenv("DATABASE_URL")  # The PostgreSQL connection string
     REMEDIATION_AGENT = os.getenv("REMEDIATION_AGENT", "claude_code")
-    CLAUDE_CODE_MODEL = os.getenv("CLAUDE_CODE_MODEL", "claude-sonnet-4-20250514")
+    CLAUDE_CODE_MODEL = os.getenv("CLAUDE_CODE_MODEL", "claude-sonnet-4-6")
     SEND_EMAIL_NOTIFICATIONS = (
         os.getenv("SEND_EMAIL_NOTIFICATIONS", "false").lower() == "true"
     )
