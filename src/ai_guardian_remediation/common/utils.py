@@ -56,18 +56,20 @@ def detect_provider(remote_url):
 
     if "github.com" in url:
         return "github"
+    elif "bitbucket.org" in url:
+        return "bitbucket"
     else:
         return "unknown"
 
 
 def generate_repo_url(platform: str, organization: str, repository: str) -> str:
-    # Check if the platform is GitHub
-    if platform.lower() != "github":
-        raise ValueError("The platform must be GitHub.")
-
-    # Construct the GitHub repository URL
-    repo_url = f"https://github.com/{organization}/{repository}"
-    return repo_url
+    platform = platform.lower()
+    if platform == "github":
+        return f"https://github.com/{organization}/{repository}"
+    elif platform == "bitbucket":
+        return f"https://bitbucket.org/{organization}/{repository}"
+    else:
+        raise ValueError(f"Unsupported platform: {platform}")
 
 
 # CVE utils
