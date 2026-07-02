@@ -16,6 +16,7 @@ import logging
 import os
 import tempfile
 from datetime import datetime, timezone
+from enum import Enum, StrEnum
 from typing import Any, Optional
 
 import boto3
@@ -39,6 +40,22 @@ from ai_guardian_remediation.storage.db.false_positive_detection import (
 logger = logging.getLogger(__name__)
 
 _CORE_FIELDS = {"finding_id", "rule_name", "rule_message", "location", "cwe"}
+
+
+class RunStatus(StrEnum):
+    """Canonical run states — single source of truth for the API and service."""
+    CREATED = "created"
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    FAILED = "failed"
+    COMPLETED = "completed"
+
+
+class CreateResult(Enum):
+    """Outcome of create_run(), so the API can map it to distinct HTTP codes."""
+    OK = "ok"
+    ALREADY_EXISTS = "already_exists"
+    CREATE_FAILED = "create_failed"
 
 
 def _detect_tool(file_path: str) -> str:
@@ -86,8 +103,12 @@ class FalsePositiveService:
         self.clone_path = os.path.join(tempfile.gettempdir(), "fp-analysis", track_id)
 
     # ── called synchronously by the API before scheduling run() ───────────────
-    def create_run(self) -> bool:
-        """Insert the fp_analysis row (status=pending) so status polls work immediately."""
+    def create_run(self) -> CreateResult:
+        """Insert the fp_analysis row (status=pending) so status polls work immediately.
+
+        Returns OK on insert, ALREADY_EXISTS if the trackID row already exists, and
+        CREATE_FAILED on an infra error — so the API returns 409 vs 500 distinctly
+        instead of collapsing a transient failure into a conflict."""
         if Session is None:
             raise RuntimeError("Database is not configured (set DATABASE_URL)")
         db = Session()
@@ -100,9 +121,12 @@ class FalsePositiveService:
                 findings_file_path=self.file_path,
                 scan_type=self.scan_type,
                 tool=self.tool,
-                status="pending",
+                status=RunStatus.PENDING,
             )
-            return bool(ok)
+            return CreateResult.OK if ok else CreateResult.ALREADY_EXISTS
+        except Exception:
+            logger.exception("Failed to create FP run %s", self.track_id)
+            return CreateResult.CREATE_FAILED
         finally:
             db.close()
 
@@ -115,7 +139,7 @@ class FalsePositiveService:
         db = Session()
         try:
             SQLFPAnalysis(db).update_status(
-                self.track_id, "failed", error_message=error_message,
+                self.track_id, RunStatus.FAILED, error_message=error_message,
                 completed_at=datetime.now(timezone.utc),
             )
         except Exception:
@@ -134,7 +158,7 @@ class FalsePositiveService:
         )
         try:
             sql_analysis.update_status(
-                self.track_id, "in_progress",
+                self.track_id, RunStatus.IN_PROGRESS,
                 started_at=datetime.now(timezone.utc),
             )
 
@@ -147,7 +171,7 @@ class FalsePositiveService:
             grouped = group_findings_by_file(report, track_id=self.track_id)
             total = sum(g["total_findings"] for g in grouped["files"])
             sql_analysis.update_status(
-                self.track_id, "in_progress", total_findings=total, tool=self.tool,
+                self.track_id, RunStatus.IN_PROGRESS, total_findings=total, tool=self.tool,
             )
 
             # 3. persist findings (verdicts NULL)
@@ -180,14 +204,14 @@ class FalsePositiveService:
             self._write_back(report, verdict_by_id)
 
             sql_analysis.update_status(
-                self.track_id, "completed",
+                self.track_id, RunStatus.COMPLETED,
                 completed_at=datetime.now(timezone.utc),
             )
             logger.info("FP analysis completed for track %s (%d findings)", self.track_id, total)
         except Exception as exc:
             logger.error("FP analysis failed for track %s: %s", self.track_id, exc, exc_info=True)
             sql_analysis.update_status(
-                self.track_id, "failed", error_message=str(exc),
+                self.track_id, RunStatus.FAILED, error_message=str(exc),
                 completed_at=datetime.now(timezone.utc),
             )
         finally:

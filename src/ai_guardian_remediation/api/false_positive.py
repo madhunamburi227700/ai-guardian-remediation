@@ -4,23 +4,31 @@ POST /trigger        -> start an async FP analysis run, returns 202 + trackID.
 GET  /status?trackID -> poll a run's status/progress.
 """
 import asyncio
+import ipaddress
 import logging
+import os
 from typing import Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Query
 from fastapi.exceptions import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ai_guardian_remediation.services.false_positive import (
+    CreateResult,
     FalsePositiveService,
+    RunStatus,
     get_status,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["false-positive"])
+
+# Hostnames that must never be cloned from (SSRF / cloud-metadata pivots).
+_BLOCKED_HOSTS = {"localhost", "metadata", "metadata.google.internal"}
 
 # Keep references to in-flight background tasks so they aren't garbage-collected.
 _running: set[asyncio.Task] = set()
@@ -54,6 +62,37 @@ class TriggerRequest(BaseModel):
     token: Optional[str] = Field(default=None, repr=False)  # git token to clone the repo
     scan_type: Optional[str] = "sast"
 
+    @field_validator("repositoryUrl")
+    @classmethod
+    def _validate_repository_url(cls, v: str) -> str:
+        """Guard against SSRF / internal-network pivots: require https and reject
+        non-public hosts. Set FP_ALLOWED_GIT_HOSTS (comma-separated) to restrict to
+        an explicit host allowlist."""
+        parsed = urlparse(v)
+        if parsed.scheme != "https":
+            raise ValueError("repositoryUrl must use the https scheme")
+        host = (parsed.hostname or "").lower()
+        if not host:
+            raise ValueError("repositoryUrl has no host")
+        allowed = [
+            h.strip().lower()
+            for h in os.getenv("FP_ALLOWED_GIT_HOSTS", "").split(",")
+            if h.strip()
+        ]
+        if allowed and host not in allowed:
+            raise ValueError(f"repositoryUrl host '{host}' is not in the allowed git hosts")
+        if host in _BLOCKED_HOSTS:
+            raise ValueError("repositoryUrl host is not allowed")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None  # hostname, not an IP literal — allowlist (if any) already applied
+        if ip is not None and (
+            ip.is_loopback or ip.is_link_local or ip.is_private or ip.is_reserved
+        ):
+            raise ValueError("repositoryUrl points to a non-public address")
+        return v
+
 
 @router.post("/trigger", status_code=201)
 async def trigger(payload: TriggerRequest):
@@ -73,25 +112,25 @@ async def trigger(payload: TriggerRequest):
         file_path=payload.filePath,
         scan_type=payload.scan_type or "sast",
     )
+    # Record the run synchronously so an immediate status poll succeeds.
     try:
-        # Record the run synchronously so an immediate status poll succeeds.
-        if not service.create_run():
-            raise HTTPException(
-                status_code=409,
-                detail=f"trackID {payload.trackID} already exists or could not be created",
-            )
-    except HTTPException:
-        raise
+        result = service.create_run()
     except Exception as exc:
         logger.error("Failed to create FP run %s: %s", payload.trackID, exc)
         raise HTTPException(status_code=500, detail=str(exc))
+    if result is CreateResult.ALREADY_EXISTS:
+        raise HTTPException(status_code=409, detail=f"trackID {payload.trackID} already exists")
+    if result is CreateResult.CREATE_FAILED:
+        raise HTTPException(
+            status_code=500, detail=f"Could not create run for trackID {payload.trackID}"
+        )
 
     # Run the analysis in the background; respond immediately.
     task = asyncio.create_task(_run_guarded(service))
     _running.add(task)
     task.add_done_callback(_running.discard)
 
-    return {"trackID": payload.trackID, "status": "created"}
+    return {"trackID": payload.trackID, "status": RunStatus.CREATED}
 
 
 @router.get("/status")
@@ -102,10 +141,10 @@ async def status(trackID: str = Query(..., description="tracking id of the run")
     run_status = result.get("status")
     # in progress -> 208 (a final 2xx that can carry a body; 102 is a 1xx interim
     # code that some clients, e.g. Go's net/http, treat as non-terminal).
-    if run_status in ("pending", "in_progress"):
+    if run_status in (RunStatus.PENDING, RunStatus.IN_PROGRESS):
         return JSONResponse(content=jsonable_encoder(result), status_code=208)
     # failed -> 500 (body carries status=failed + error_message)
-    if run_status == "failed":
+    if run_status == RunStatus.FAILED:
         return JSONResponse(content=jsonable_encoder(result), status_code=500)
     # completed -> 200
     return result
