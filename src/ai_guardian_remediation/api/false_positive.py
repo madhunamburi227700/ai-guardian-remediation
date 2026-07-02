@@ -11,7 +11,7 @@ from fastapi import APIRouter, Query
 from fastapi.exceptions import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ai_guardian_remediation.services.false_positive import (
     FalsePositiveService,
@@ -26,56 +26,72 @@ router = APIRouter(tags=["false-positive"])
 _running: set[asyncio.Task] = set()
 
 
+async def _run_guarded(service: FalsePositiveService) -> None:
+    """Run the analysis so the run never gets stuck in pending/in_progress.
+
+    service.run() already marks the run failed on errors inside its own body, but
+    this also catches anything that escapes it (e.g. a DB session failing before
+    that handler is reached) and forces the status to failed — so /status always
+    resolves and no Task exception is left unretrieved."""
+    try:
+        await service.run()
+    except Exception:
+        logger.exception("FP run crashed for track %s", service.track_id)
+        service.mark_failed("run crashed before completion")
+
+
 class TriggerRequest(BaseModel):
     repositoryUrl: str
     branch: str
     trackID: str
     filePath: str
-    AWS_ACCESS_KEY_ID: str
-    AWS_SECRET_ACCESS_KEY: str
+    # repr=False keeps these secrets out of repr(model)/str(model), so an accidental
+    # logger.info(payload) or exception repr can't leak them.
+    AWS_ACCESS_KEY_ID: str = Field(repr=False)
+    AWS_SECRET_ACCESS_KEY: str = Field(repr=False)
     S3_ENDPOINT_URL: str
     commit: Optional[str] = None
-    token: Optional[str] = None        # git token to clone the repo
+    token: Optional[str] = Field(default=None, repr=False)  # git token to clone the repo
     scan_type: Optional[str] = "sast"
 
 
 @router.post("/trigger", status_code=201)
-async def trigger(input: TriggerRequest):
+async def trigger(payload: TriggerRequest):
     logger.info(
         "FP trigger: trackID=%s repo=%s branch=%s file=%s",
-        input.trackID, input.repositoryUrl, input.branch, input.filePath,
+        payload.trackID, payload.repositoryUrl, payload.branch, payload.filePath,
     )
     service = FalsePositiveService(
-        track_id=input.trackID,
-        repository_url=input.repositoryUrl,
-        branch=input.branch,
-        commit=input.commit,
-        token=input.token,
-        aws_access_key_id=input.AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=input.AWS_SECRET_ACCESS_KEY,
-        s3_endpoint_url=input.S3_ENDPOINT_URL,
-        file_path=input.filePath,
-        scan_type=input.scan_type or "sast",
+        track_id=payload.trackID,
+        repository_url=payload.repositoryUrl,
+        branch=payload.branch,
+        commit=payload.commit,
+        token=payload.token,
+        aws_access_key_id=payload.AWS_ACCESS_KEY_ID,
+        aws_secret_access_key=payload.AWS_SECRET_ACCESS_KEY,
+        s3_endpoint_url=payload.S3_ENDPOINT_URL,
+        file_path=payload.filePath,
+        scan_type=payload.scan_type or "sast",
     )
     try:
         # Record the run synchronously so an immediate status poll succeeds.
         if not service.create_run():
             raise HTTPException(
                 status_code=409,
-                detail=f"trackID {input.trackID} already exists or could not be created",
+                detail=f"trackID {payload.trackID} already exists or could not be created",
             )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed to create FP run %s: %s", input.trackID, exc)
+        logger.error("Failed to create FP run %s: %s", payload.trackID, exc)
         raise HTTPException(status_code=500, detail=str(exc))
 
     # Run the analysis in the background; respond immediately.
-    task = asyncio.create_task(service.run())
+    task = asyncio.create_task(_run_guarded(service))
     _running.add(task)
     task.add_done_callback(_running.discard)
 
-    return {"trackID": input.trackID, "status": "created"}
+    return {"trackID": payload.trackID, "status": "created"}
 
 
 @router.get("/status")

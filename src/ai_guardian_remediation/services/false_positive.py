@@ -106,6 +106,23 @@ class FalsePositiveService:
         finally:
             db.close()
 
+    def mark_failed(self, error_message: str) -> None:
+        """Best-effort: force this run's status to failed. Used by the API guard if
+        run() crashes before its own error handling can set the status, so /status
+        never hangs in pending/in_progress."""
+        if Session is None:
+            return
+        db = Session()
+        try:
+            SQLFPAnalysis(db).update_status(
+                self.track_id, "failed", error_message=error_message,
+                completed_at=datetime.now(timezone.utc),
+            )
+        except Exception:
+            logger.exception("Could not mark FP run %s failed", self.track_id)
+        finally:
+            db.close()
+
     # ── the async pipeline ────────────────────────────────────────────────────
     async def run(self) -> None:
         db = Session()
