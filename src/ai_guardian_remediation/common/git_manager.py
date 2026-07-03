@@ -27,15 +27,26 @@ class GitRepoManager:
         git_cmd = git.cmd.Git()
 
         if self.token:
-            # Prepare Basic auth header: x-access-token:<PAT>
-            auth_str = f"x-access-token:{self.token}"
-            b64_auth = base64.b64encode(auth_str.encode()).decode()
+            if "bitbucket.org" in self.repo_url:
 
-            return git_cmd.execute([
-                "git",
-                "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
-                *args
-            ])
+                # Bitbucket → x-token-auth Basic auth
+                auth_str = f"x-token-auth:{self.token}"
+                b64_auth = base64.b64encode(auth_str.encode()).decode()
+                return git_cmd.execute([
+                    "git",
+                    "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
+                    *args
+                ])
+            else:
+
+                # GitHub → x-access-token Basic auth
+                auth_str = f"x-access-token:{self.token}"
+                b64_auth = base64.b64encode(auth_str.encode()).decode()
+                return git_cmd.execute([
+                    "git",
+                    "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
+                    *args
+                ])
         else:
             return git_cmd.execute(["git", *args])
 

@@ -24,6 +24,7 @@ dependencies = [
     "opentelemetry-sdk>=1.24",
     "opentelemetry-exporter-otlp-proto-grpc>=1.24",
     "boto3>=1.43.36",
+    "atlassian-python-api>=4.0.7",
 ]
 
 [project.scripts]
