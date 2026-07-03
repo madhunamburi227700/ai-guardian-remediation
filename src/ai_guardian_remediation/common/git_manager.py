@@ -1,16 +1,26 @@
 import git
 import shutil
 import os
+import re
 import base64
 import logging
+from typing import Optional
+
+# A full git commit SHA (shallow fetch-by-SHA generally requires the full 40 chars).
+_FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
 # TODO: Refactor to move the provider related stuff outside of this class
 class GitRepoManager:
-    def __init__(self, repo_url, clone_path, branch=None, token=None):
+    def __init__(self, repo_url, clone_path, branch=None, token=None,
+                 commit: Optional[str] = None):
         self.repo_url = repo_url
         self.clone_path = clone_path
         self.token = token
+        self.commit = commit
+        # True only if the exact scanned commit was checked out (set by clone_repo).
+        # Callers can inspect this to know whether finding line numbers are trustworthy.
+        self.on_scanned_commit = False
         self.branch = branch or self.get_default_branch()
 
     def _git_exec(self, *args):
@@ -86,11 +96,51 @@ class GitRepoManager:
             self._git_exec(*cmd)
 
             logging.info(f"Repository successfully cloned to {self.clone_path}.")
+
+            if self.commit:
+                self.on_scanned_commit = self._checkout_commit()
+                if not self.on_scanned_commit:
+                    logging.error(
+                        "Commit %s could not be checked out; analysis runs on branch "
+                        "%s HEAD and finding line numbers may not match the scan.",
+                        self.commit, self.branch,
+                    )
+
             return True
-        
+
         except Exception:
             logging.error(f"Failed to clone repository: (details hidden for security)")
-            return False   
+            return False
+
+    def _checkout_commit(self) -> bool:
+        """Check out the exact scanned commit so finding line numbers line up with
+        the analyzed code. The shallow clone only contains the branch tip, so fetch
+        the specific sha first.
+
+        Returns True if the commit was checked out, False otherwise (the caller then
+        stays on branch HEAD). Note: shallow fetch-by-SHA requires the remote to allow
+        it (GitHub does; some self-hosted GitLab/Bitbucket/Gitea instances do not) and
+        generally needs a full 40-char SHA."""
+        if not _FULL_SHA.match(self.commit or ""):
+            logging.error(
+                "commit %r is not a full 40-char SHA; shallow fetch-by-SHA needs a "
+                "full SHA. Staying on branch %s HEAD.", self.commit, self.branch,
+            )
+            return False
+        try:
+            self._git_exec(
+                "-C", self.clone_path, "fetch", "--depth=1", "origin", self.commit
+            )
+            self._git_exec("-C", self.clone_path, "checkout", self.commit)
+            logging.info(f"Checked out commit {self.commit} in {self.clone_path}.")
+            return True
+        except Exception:
+            logging.error(
+                "Could not checkout commit %s (fetch/checkout failed; the remote may "
+                "not allow shallow fetch-by-SHA). Staying on branch %s HEAD.",
+                self.commit, self.branch,
+            )
+            return False
 
     def cleanup_repo(self):
         if os.path.exists(self.clone_path):
