@@ -87,7 +87,10 @@ class SQLFalsePositiveDetection:
         except Exception as exc:
             self.session.rollback()
             logging.error("Failed to insert findings for track %s: %s", track_id, exc)
-            return 0
+            # Raise instead of returning a 0 sentinel the caller ignores, so a real
+            # DB failure marks the run failed rather than proceeding to classify
+            # findings that were never persisted.
+            raise
 
     def update_verdict(
         self,

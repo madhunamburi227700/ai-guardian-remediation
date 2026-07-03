@@ -27,9 +27,9 @@ from ai_guardian_remediation.core.agents.false_positive.factory import (
     get_false_positive_agent,
 )
 from ai_guardian_remediation.false_positive_detection.group_findings_by_file import (
+    base_key_parts,
     group_findings_by_file,
     make_finding_id,
-    make_finding_key,
 )
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.fp_analysis import SQLFPAnalysis
@@ -75,6 +75,17 @@ def _split_s3_path(file_path: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def _safe_error_message(exc: Exception) -> str:
+    """Message stored in fp_analysis.error_message (surfaced via /status).
+
+    Our own raised errors carry curated, non-sensitive messages — keep them. For
+    anything else (e.g. boto3/botocore SDK errors that may embed endpoint/bucket/
+    credential context), store a generic message and rely on logs for the detail."""
+    if isinstance(exc, (ValueError, RuntimeError)):
+        return str(exc)
+    return f"{type(exc).__name__} during analysis (see service logs for details)"
+
+
 class FalsePositiveService:
     def __init__(
         self,
@@ -101,6 +112,17 @@ class FalsePositiveService:
         self.scan_type = scan_type
         self.tool = _detect_tool(file_path)
         self.clone_path = os.path.join(tempfile.gettempdir(), "fp-analysis", track_id)
+
+    def __repr__(self) -> str:
+        # Never expose token / AWS credentials via repr()/str() — e.g. if the object
+        # or a local-variable snapshot is captured by a logger or APM tool.
+        return (
+            f"FalsePositiveService(track_id={self.track_id!r}, "
+            f"repository_url={self.repository_url!r}, branch={self.branch!r}, "
+            f"scan_type={self.scan_type!r})"
+        )
+
+    __str__ = __repr__
 
     # ── called synchronously by the API before scheduling run() ───────────────
     def create_run(self) -> CreateResult:
@@ -211,7 +233,8 @@ class FalsePositiveService:
         except Exception as exc:
             logger.error("FP analysis failed for track %s: %s", self.track_id, exc, exc_info=True)
             sql_analysis.update_status(
-                self.track_id, RunStatus.FAILED, error_message=str(exc),
+                self.track_id, RunStatus.FAILED,
+                error_message=_safe_error_message(exc),
                 completed_at=datetime.now(timezone.utc),
             )
         finally:
@@ -244,7 +267,7 @@ class FalsePositiveService:
         # add verdict fields per finding, matched by recomputed finding_id
         occurrences: dict[str, int] = {}
         for f in enriched.get("findings", []):
-            base_key = make_finding_key(self.track_id, f, 0).rsplit("|", 1)[0]
+            base_key = "|".join(base_key_parts(self.track_id, f))
             occ = occurrences.get(base_key, 0)
             occurrences[base_key] = occ + 1
             verdict = verdict_by_id.get(make_finding_id(self.track_id, f, occ))
@@ -267,11 +290,14 @@ class FalsePositiveService:
             return r
 
         if _strip(enriched) != _strip(original):
-            logger.error(
-                "Enriched findings differ from original beyond the verdict fields for "
-                "track %s; NOT uploading.", self.track_id,
+            # Fail loudly: the enriched report changed beyond the verdict fields, so
+            # the enriched artifact was NOT written back. Raising marks the run failed
+            # instead of reporting "completed" while silently skipping one of the two
+            # outputs (the enriched findings file).
+            raise RuntimeError(
+                f"Enriched findings differ from the original beyond the verdict "
+                f"fields for track {self.track_id}; enriched file not uploaded."
             )
-            return
 
         bucket, key = _split_s3_path(self.file_path)
         body = json.dumps(enriched, indent=2).encode("utf-8")

@@ -15,6 +15,23 @@ from pathlib import Path
 from typing import Any
 
 
+def base_key_parts(track_id: str | None, finding: dict[str, Any]) -> list[str]:
+    """The identifying parts of a finding WITHOUT the occurrence index.
+
+    Single source of truth for the key structure so occurrence-counting logic can
+    build the base key directly, instead of reconstructing the full key and stripping
+    the occurrence back off (which was fragile: it assumed occurrence is always one
+    character and that the field layout never changes).
+    """
+    location = finding.get("location") or {}
+    return [
+        str(track_id or ""),
+        str(finding.get("rule_name") or ""),
+        str(location.get("file_path") or ""),
+        str(location.get("line") or ""),
+    ]
+
+
 def make_finding_key(
     track_id: str | None, finding: dict[str, Any], occurrence: int = 0
 ) -> str:
@@ -24,15 +41,7 @@ def make_finding_key(
     runs does not collide, and ``occurrence`` so the same rule firing twice on the
     same file+line does not collide within a run.
     """
-    location = finding.get("location") or {}
-    key_parts = [
-        str(track_id or ""),
-        str(finding.get("rule_name") or ""),
-        str(location.get("file_path") or ""),
-        str(location.get("line") or ""),
-        str(occurrence),
-    ]
-    return "|".join(key_parts)
+    return "|".join(base_key_parts(track_id, finding) + [str(occurrence)])
 
 
 def make_finding_id(
@@ -63,8 +72,12 @@ def group_findings_by_file(report: dict[str, Any], track_id: str | None = None) 
         file_path = location.get("file_path")
         if not file_path:
             raise ValueError(f"Finding at index {index} is missing location.file_path")
+        # fp_detection.line is NOT NULL; validate here for a clear error instead of a
+        # cryptic DB insert failure downstream.
+        if location.get("line") in (None, ""):
+            raise ValueError(f"Finding at index {index} is missing location.line")
 
-        base_key = make_finding_key(track_id, finding, 0).rsplit("|", 1)[0]
+        base_key = "|".join(base_key_parts(track_id, finding))
         occ = occurrences.get(base_key, 0)
         occurrences[base_key] = occ + 1
 
@@ -115,6 +128,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("input", type=Path, help="Path to the input findings JSON file")
     parser.add_argument("output", type=Path, help="Path for the grouped output JSON file")
     parser.add_argument(
+        "--track-id",
+        default=None,
+        help="Run/track id woven into every finding_id so ids don't collide across "
+             "runs. The production service always supplies this; pass it here too "
+             "when grouping real data, otherwise ids only differ by rule+file+line.",
+    )
+    parser.add_argument(
         "--pretty",
         action="store_true",
         help="Write formatted JSON instead of compact JSON",
@@ -125,7 +145,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     report = load_json(args.input)
-    grouped_report = group_findings_by_file(report)
+    grouped_report = group_findings_by_file(report, track_id=args.track_id)
     write_json(args.output, grouped_report, args.pretty)
     print(
         "Grouped "
