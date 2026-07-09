@@ -27,7 +27,18 @@ _UNZIP_PREFIX = re.compile(r"^/tools/scanResult/unzipped-\d+/")
 # Pull the last ```json ... ``` block, or fall back to the last bare [...] array.
 _JSON_BLOCK = re.compile(r"```json\s*(\[.*?\])\s*```", re.DOTALL)
 _JSON_ARRAY = re.compile(r"(\[.*\])", re.DOTALL)
-_INVALID_JSON_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
+# Repair invalid JSON string escapes emitted by the model (e.g. regex/text like \d, \s,
+# \. or a Windows path C:\Users). The only valid JSON escapes are \" \\ \/ \b \f \n \r \t
+# and \uXXXX; a backslash before anything else makes json.loads raise "Invalid \escape".
+# Group 1 captures a COMPLETE valid escape (matched as a unit so a valid "\\" pair before a
+# non-escape char, e.g. \\share, is consumed and preserved); the trailing bare "\\" only
+# matches a genuinely lone backslash, which we double so it survives as a literal.
+_JSON_ESCAPE_FIX = re.compile(r'(\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))|\\')
+
+
+def _repair_json_escapes(text: str) -> str:
+    """Double every lone (invalid) backslash while leaving valid escapes untouched."""
+    return _JSON_ESCAPE_FIX.sub(lambda m: m.group(1) or r"\\", text)
 
 
 class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
@@ -182,5 +193,4 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
         except json.JSONDecodeError as exc:
             if "Invalid \\escape" not in str(exc):
                 raise
-            repaired = _INVALID_JSON_ESCAPE.sub(r"\\\\", text)
-            return json.loads(repaired)
+            return json.loads(_repair_json_escapes(text))
