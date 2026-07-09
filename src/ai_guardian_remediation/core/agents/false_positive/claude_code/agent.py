@@ -27,6 +27,7 @@ _UNZIP_PREFIX = re.compile(r"^/tools/scanResult/unzipped-\d+/")
 # Pull the last ```json ... ``` block, or fall back to the last bare [...] array.
 _JSON_BLOCK = re.compile(r"```json\s*(\[.*?\])\s*```", re.DOTALL)
 _JSON_ARRAY = re.compile(r"(\[.*\])", re.DOTALL)
+_INVALID_JSON_ESCAPE = re.compile(r'\\(?!["\\/bfnrtu])')
 
 
 class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
@@ -145,7 +146,7 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
         if not m:
             raise ValueError("FP agent output contained no JSON verdict array")
         try:
-            raw = json.loads(m.group(1))
+            raw = self._load_verdict_json(m.group(1))
         except json.JSONDecodeError as exc:
             raise ValueError(
                 f"FP agent output had unparseable JSON verdicts: {exc}"
@@ -173,3 +174,13 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
                 }
             )
         return parsed
+
+    @staticmethod
+    def _load_verdict_json(text: str) -> Any:
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            if "Invalid \\escape" not in str(exc):
+                raise
+            repaired = _INVALID_JSON_ESCAPE.sub(r"\\\\", text)
+            return json.loads(repaired)
