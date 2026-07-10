@@ -54,3 +54,25 @@ Findings to analyse for false positives ({count}):
 {findings_block}
 
 Read the file (and any related files needed to follow the data flow), then for EACH finding decide whether it is a TRUE positive or a FALSE positive, following the system instructions. Return the JSON array of verdicts (one object per finding_id) as your final output."""
+
+REPAIR_VERDICTS_PROMPT = """Reformat the FP verdict text for {file_path} into valid JSON.
+
+Repair ONLY the JSON formatting. Do not inspect code again, do not add new reasoning,
+and do not change any verdict meaning.
+
+Required finding_ids ({count}) - include each exactly once:
+{finding_ids}
+
+Fix practical JSON issues only:
+- escape literal backslashes in reasoning strings, e.g. \\s -> \\\\s, \\d -> \\\\d, \\. -> \\\\.
+- escape quotes inside reasoning strings
+- add missing commas/brackets when the intended JSON structure is clear
+- remove prose/code-fence noise outside the verdict array
+- preserve each finding_id, false_positive, confidence, and reasoning text
+
+Verdict text:
+{raw_output}
+
+Return only one ```json code block containing a JSON array. Each item must be:
+{{"finding_id":"<id>","false_positive":true|false,"confidence":"high|medium|low","reasoning":"<valid JSON string>"}}
+"""

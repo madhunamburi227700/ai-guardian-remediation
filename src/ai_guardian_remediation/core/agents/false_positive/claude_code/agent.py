@@ -18,6 +18,7 @@ from ai_guardian_remediation.core.agents.false_positive.base import FalsePositiv
 from ai_guardian_remediation.core.agents.false_positive.claude_code.prompts import (
     AGENT_SYSTEM_PROMPT,
     ANALYZE_PROMPT,
+    REPAIR_VERDICTS_PROMPT,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,10 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
             findings_block=self._findings_block(findings),
         )
 
+        text = await self._run_claude(prompt, rel_path, "analysis")
+        return await self._parse_verdicts_with_repair(rel_path, text, findings)
+
+    async def _run_claude(self, prompt: str, rel_path: str, purpose: str) -> str:
         text_parts: list[str] = []
         is_error = False
         got_result = False
@@ -117,31 +122,67 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
                     got_result = True
                     is_error = bool(getattr(message, "is_error", False))
                     logger.info(
-                        "FP analysis for %s done: cost=%s turns=%s is_error=%s",
-                        rel_path, message.total_cost_usd, message.num_turns, is_error,
+                        "FP %s for %s done: cost=%s turns=%s is_error=%s",
+                        purpose, rel_path, message.total_cost_usd, message.num_turns,
+                        is_error,
                     )
 
         text = "".join(text_parts)
         # No ResultMessage means the stream ended abnormally (dropped/incomplete).
         # Fail loudly rather than parsing partial output as if it succeeded.
         if not got_result:
-            logger.error("FP agent stream for %s ended without a ResultMessage", rel_path)
+            logger.error(
+                "FP agent %s stream for %s ended without a ResultMessage",
+                purpose, rel_path,
+            )
             raise RuntimeError(
-                f"FP agent produced no result for {rel_path} (stream ended early)"
+                f"FP agent produced no result during {purpose} for {rel_path} "
+                "(stream ended early)"
             )
         # The model call itself failed (e.g. bad model id / auth -> turns=1, cost=0).
         # Fail loudly so the run is marked failed, instead of silently emitting nulls.
         if is_error:
             logger.error(
-                "FP agent errored for %s (model=%s). Output: %s",
-                rel_path, settings.CLAUDE_CODE_MODEL, text[:500],
+                "FP agent %s errored for %s (model=%s). Output: %s",
+                purpose, rel_path, settings.CLAUDE_CODE_MODEL, text[:500],
             )
             raise RuntimeError(
-                f"FP agent error for {rel_path} (model={settings.CLAUDE_CODE_MODEL}): "
-                f"{text[:200] or 'no output'}"
+                f"FP agent error during {purpose} for {rel_path} "
+                f"(model={settings.CLAUDE_CODE_MODEL}): {text[:200] or 'no output'}"
             )
 
-        return self._parse_verdicts(text, findings)
+        return text
+
+    async def _parse_verdicts_with_repair(
+        self, rel_path: str, text: str, findings: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        try:
+            return self._parse_verdicts(text, findings)
+        except ValueError as exc:
+            logger.warning(
+                "FP verdict parse failed for %s; retrying JSON-only repair: %s",
+                rel_path, exc,
+            )
+
+        repaired_text = await self._repair_verdict_output(rel_path, text, findings)
+        try:
+            return self._parse_verdicts(repaired_text, findings)
+        except ValueError as repair_exc:
+            raise ValueError(
+                f"FP agent output remained invalid after JSON repair retry: {repair_exc}"
+            ) from repair_exc
+
+    async def _repair_verdict_output(
+        self, rel_path: str, raw_output: str, findings: list[dict[str, Any]]
+    ) -> str:
+        finding_ids = "\n".join(f"- {f.get('finding_id')}" for f in findings)
+        prompt = REPAIR_VERDICTS_PROMPT.format(
+            file_path=rel_path,
+            count=len(findings),
+            finding_ids=finding_ids,
+            raw_output=raw_output,
+        )
+        return await self._run_claude(prompt, rel_path, "JSON repair")
 
     def _parse_verdicts(
         self, text: str, findings: list[dict[str, Any]]
