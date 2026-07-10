@@ -147,11 +147,11 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
         self, text: str, findings: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Extract the JSON verdict array from the model output and reconcile it
-        against the findings we asked about (so every finding_id gets a verdict).
+        against the findings we asked about.
 
         Raises ValueError when the output has no usable verdict array (e.g. the
-        model returned prose or truncated JSON) so the run fails loudly rather
-        than silently marking every finding undetermined."""
+        model returned prose, truncated JSON, or incomplete/null verdicts) so the
+        run fails loudly and the service does not write a partial MinIO artifact."""
         parsed: list[dict[str, Any]] = []
         m = _JSON_BLOCK.search(text) or _JSON_ARRAY.search(text)
         if not m:
@@ -165,23 +165,46 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
         if not isinstance(raw, list):
             raise ValueError("FP agent JSON verdicts were not a list")
 
+        expected_ids = {str(f.get("finding_id")) for f in findings}
         by_id = {}
         for item in raw:
-            if isinstance(item, dict) and item.get("finding_id"):
-                by_id[str(item["finding_id"])] = item
+            if not isinstance(item, dict) or not item.get("finding_id"):
+                raise ValueError("FP agent JSON verdicts contained an invalid item")
+
+            fid = str(item["finding_id"])
+            if fid not in expected_ids:
+                raise ValueError(f"FP agent returned unexpected finding_id: {fid}")
+            if fid in by_id:
+                raise ValueError(f"FP agent returned duplicate finding_id: {fid}")
+            by_id[fid] = item
 
         for f in findings:
             fid = str(f.get("finding_id"))
-            v = by_id.get(fid, {})
+            if fid not in by_id:
+                raise ValueError(f"FP agent omitted verdict for finding_id: {fid}")
+
+            v = by_id[fid]
             fp = v.get("false_positive")
+            if not isinstance(fp, bool):
+                raise ValueError(
+                    f"FP agent returned non-boolean false_positive for finding_id: {fid}"
+                )
+            reasoning = v.get("reasoning")
+            if not isinstance(reasoning, str) or not reasoning.strip():
+                raise ValueError(
+                    f"FP agent returned missing reasoning for finding_id: {fid}"
+                )
+            confidence = v.get("confidence")
+            if confidence not in {"high", "medium", "low"}:
+                raise ValueError(
+                    f"FP agent returned invalid confidence for finding_id: {fid}"
+                )
             parsed.append(
                 {
                     "finding_id": fid,
-                    # Accept only a real bool; anything else (str/number/missing) is
-                    # treated as None => undetermined, never coerced to a verdict.
-                    "false_positive": fp if isinstance(fp, bool) else None,
-                    "fp_reasoning": v.get("reasoning"),
-                    "fp_confidence": v.get("confidence"),
+                    "false_positive": fp,
+                    "fp_reasoning": reasoning,
+                    "fp_confidence": confidence,
                 }
             )
         return parsed

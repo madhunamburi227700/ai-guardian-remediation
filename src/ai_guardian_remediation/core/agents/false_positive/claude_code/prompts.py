@@ -29,8 +29,7 @@ Do NOT assume everything is a false positive.
 
 VERDICT VALUES:
 - false_positive = true  -> CLEAR evidence it is NOT exploitable (constant input / unreachable / explicitly sanitized).
-- false_positive = false -> a real issue, OR safety could not be confirmed (the default when unsure).
-- false_positive = null  -> only when you literally could not read/inspect the relevant code at all.
+- false_positive = false -> a real issue, OR safety could not be confirmed, OR you could not inspect enough code to prove it is safe (the default when unsure).
 - confidence = "high" | "medium" | "low".
 - reasoning = a short, CONCRETE explanation grounded in the actual code: name the variable/flow, quote or describe the exact construct (e.g. the quoting, the missing validation), and state the mechanism that makes it safe or exploitable. Avoid generic statements.
 
@@ -44,7 +43,7 @@ IMPORTANT CONSTRAINTS (strictly enforced):
 OUTPUT FORMAT (strict):
 Return ONLY a single JSON array as the final output — one object per finding, each with exactly these keys:
 [
-  {"finding_id": "<id>", "false_positive": true|false|null, "confidence": "high|medium|low", "reasoning": "<concrete, code-grounded explanation>"}
+  {"finding_id": "<id>", "false_positive": true|false, "confidence": "high|medium|low", "reasoning": "<concrete, code-grounded explanation>"}
 ]
 Include every finding_id you were given, exactly once, inside a ```json code block as the last thing in your response.
 """
