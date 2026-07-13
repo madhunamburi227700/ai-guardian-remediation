@@ -46,6 +46,14 @@ Return ONLY a single JSON array as the final output — one object per finding, 
   {"finding_id": "<id>", "false_positive": true|false, "confidence": "high|medium|low", "reasoning": "<concrete, code-grounded explanation>"}
 ]
 Include every finding_id you were given, exactly once, inside a ```json code block as the last thing in your response.
+
+JSON VALIDITY RULES:
+- The final JSON must be directly parseable by Python json.loads.
+- Use double quotes for all JSON strings and property names.
+- Escape quotes inside reasoning strings as \".
+- Escape literal backslashes inside reasoning strings, e.g. \\s, \\d, \\., Windows paths, or regex text must be written as \\\\s, \\\\d, \\\\., C:\\\\path.
+- Do not include trailing commas, comments, markdown outside the final ```json block, or extra keys.
+- Keep reasoning as a single JSON string per finding; do not use multiline strings.
 """
 
 ANALYZE_PROMPT = """The application reported the following SAST issue(s) in the file: {file_path}
