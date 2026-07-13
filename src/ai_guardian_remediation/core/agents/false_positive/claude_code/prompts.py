@@ -29,8 +29,7 @@ Do NOT assume everything is a false positive.
 
 VERDICT VALUES:
 - false_positive = true  -> CLEAR evidence it is NOT exploitable (constant input / unreachable / explicitly sanitized).
-- false_positive = false -> a real issue, OR safety could not be confirmed (the default when unsure).
-- false_positive = null  -> only when you literally could not read/inspect the relevant code at all.
+- false_positive = false -> a real issue, OR safety could not be confirmed, OR you could not inspect enough code to prove it is safe (the default when unsure).
 - confidence = "high" | "medium" | "low".
 - reasoning = a short, CONCRETE explanation grounded in the actual code: name the variable/flow, quote or describe the exact construct (e.g. the quoting, the missing validation), and state the mechanism that makes it safe or exploitable. Avoid generic statements.
 
@@ -44,9 +43,17 @@ IMPORTANT CONSTRAINTS (strictly enforced):
 OUTPUT FORMAT (strict):
 Return ONLY a single JSON array as the final output — one object per finding, each with exactly these keys:
 [
-  {"finding_id": "<id>", "false_positive": true|false|null, "confidence": "high|medium|low", "reasoning": "<concrete, code-grounded explanation>"}
+  {"finding_id": "<id>", "false_positive": true|false, "confidence": "high|medium|low", "reasoning": "<concrete, code-grounded explanation>"}
 ]
 Include every finding_id you were given, exactly once, inside a ```json code block as the last thing in your response.
+
+JSON VALIDITY RULES:
+- The final JSON must be directly parseable by Python json.loads.
+- Use double quotes for all JSON strings and property names.
+- Escape quotes inside reasoning strings as \".
+- Escape literal backslashes inside reasoning strings, e.g. \\s, \\d, \\., Windows paths, or regex text must be written as \\\\s, \\\\d, \\\\., C:\\\\path.
+- Do not include trailing commas, comments, markdown outside the final ```json block, or extra keys.
+- Keep reasoning as a single JSON string per finding; do not use multiline strings.
 """
 
 ANALYZE_PROMPT = """The application reported the following SAST issue(s) in the file: {file_path}
@@ -55,3 +62,25 @@ Findings to analyse for false positives ({count}):
 {findings_block}
 
 Read the file (and any related files needed to follow the data flow), then for EACH finding decide whether it is a TRUE positive or a FALSE positive, following the system instructions. Return the JSON array of verdicts (one object per finding_id) as your final output."""
+
+REPAIR_VERDICTS_PROMPT = """Reformat the FP verdict text for {file_path} into valid JSON.
+
+Repair ONLY the JSON formatting. Do not inspect code again, do not add new reasoning,
+and do not change any verdict meaning.
+
+Required finding_ids ({count}) - include each exactly once:
+{finding_ids}
+
+Fix practical JSON issues only:
+- escape literal backslashes in reasoning strings, e.g. \\s -> \\\\s, \\d -> \\\\d, \\. -> \\\\.
+- escape quotes inside reasoning strings
+- add missing commas/brackets when the intended JSON structure is clear
+- remove prose/code-fence noise outside the verdict array
+- preserve each finding_id, false_positive, confidence, and reasoning text
+
+Verdict text:
+{raw_output}
+
+Return only one ```json code block containing a JSON array. Each item must be:
+{{"finding_id":"<id>","false_positive":true|false,"confidence":"high|medium|low","reasoning":"<valid JSON string>"}}
+"""

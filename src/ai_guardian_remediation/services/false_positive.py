@@ -270,14 +270,33 @@ class FalsePositiveService:
             base_key = "|".join(base_key_parts(self.track_id, f))
             occ = occurrences.get(base_key, 0)
             occurrences[base_key] = occ + 1
-            verdict = verdict_by_id.get(make_finding_id(self.track_id, f, occ))
-            if verdict is not None:
-                # UI contract (per Junaid): output field is "affects", the INVERSE of
-                # false_positive -> affects=false means it IS a false positive,
-                # affects=true means a real issue. None stays None (undetermined).
-                fp = verdict.get("false_positive")
-                f["affects"] = (not fp) if fp is not None else None
-                f["reasoning"] = verdict.get("fp_reasoning")
+            finding_id = make_finding_id(self.track_id, f, occ)
+            verdict = verdict_by_id.get(finding_id)
+            if verdict is None:
+                raise RuntimeError(
+                    f"Missing FP verdict for finding_id {finding_id}; "
+                    "enriched file not uploaded."
+                )
+
+            fp = verdict.get("false_positive")
+            if not isinstance(fp, bool):
+                raise RuntimeError(
+                    f"Invalid FP verdict for finding_id {finding_id}; "
+                    "false_positive must be boolean. Enriched file not uploaded."
+                )
+
+            reasoning = verdict.get("fp_reasoning")
+            if not isinstance(reasoning, str) or not reasoning.strip():
+                raise RuntimeError(
+                    f"Missing FP reasoning for finding_id {finding_id}; "
+                    "enriched file not uploaded."
+                )
+
+            # UI contract (per Junaid): output field is "affects", the INVERSE of
+            # false_positive -> affects=false means it IS a false positive,
+            # affects=true means a real issue.
+            f["affects"] = not fp
+            f["reasoning"] = reasoning
 
         # integrity check: enriched must equal original except for the verdict fields.
         # Strip the verdict fields from BOTH sides so re-processing an already-enriched
