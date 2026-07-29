@@ -1,0 +1,305 @@
+# API reference
+
+Base URL (local/Docker/K8s): `http://<host>:8588`
+
+Interactive OpenAPI: `GET /docs` · ReDoc: `GET /redoc`
+
+Unless noted, remediation fix endpoints return **`text/event-stream`** (SSE).
+
+---
+
+## Health
+
+### `GET /healthz`
+
+```json
+{ "status": "ok", "message": "Service is up and running" }
+```
+
+---
+
+## SSE event shapes
+
+Frames are emitted as:
+
+```text
+data: <compact-json>\n\n
+```
+
+| `type` | Fields | When |
+|--------|--------|------|
+| `debug` | `data` | Progress (clone, fetch, etc.) |
+| `user` | `data` | Echo / user-side markers |
+| `content` | `content` | Agent text (from Claude) |
+| `system` | `subtype`, `data` | Agent system messages |
+| `result` | `session_id`, `cost_usd`, `duration_ms`, `num_turns`, `is_error` | End of agent turn — **keep `session_id` for follow-ups** |
+| `diff` | `content` | Unified / textual working-tree diff |
+| `error` | `error` | Failure message |
+| `done` | — | Stream finished |
+
+Agent payloads may also be passed through as raw JSON via `EventStreamer.emit(raw_data=...)`.
+
+---
+
+## CVE / SCA remediation
+
+### `POST /cve-remediation/v1/fix`
+
+**Query**
+
+| Param | Values | Required |
+|-------|--------|----------|
+| `mode` | `generate` \| `apply` | Yes |
+
+**Body (`FixRequest`)**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `token` | string | yes | SCM access token |
+| `platform` | string | yes | `github` or `bitbucket` |
+| `organization` | string | yes | Org / workspace |
+| `repository` | string | yes | Repo name |
+| `cve_id` | string | yes | Single CVE id |
+| `package` | string | yes | Affected package |
+| `message_type` | string | yes | `start_generate` \| `start_apply` \| `followup` |
+| `branch` | string | no | Defaults via remote HEAD if omitted |
+| `session_id` | string | no | Resume prior agent session |
+| `user_message` | string | no | Required for meaningful follow-ups |
+| `user_email` | string | no | Approval email recipient |
+| `id` | string | no | Remediation id |
+| `vulnerability_id` | string | no | Finding id |
+| `hub_id` | string | no | Hub correlation id |
+
+**Example — generate**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix?mode=generate' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "cve_id": "CVE-2024-1234",
+    "package": "lodash",
+    "message_type": "start_generate",
+    "vulnerability_id": "vuln-1"
+  }'
+```
+
+**Example — apply**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix?mode=apply' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "cve_id": "CVE-2024-1234",
+    "package": "lodash",
+    "message_type": "start_apply",
+    "user_email": "dev@acme.com",
+    "vulnerability_id": "vuln-1"
+  }'
+```
+
+> Multi-CVE batching is **not** supported: use one request per `cve_id`.
+
+---
+
+## SAST remediation
+
+### `POST /sast-remediation/v1/fix`
+
+**Query:** `mode=generate|apply` (required)
+
+**Body (`SASTFixRequest`)**
+
+| Field | Type | Required |
+|-------|------|----------|
+| `token`, `platform`, `organization`, `repository`, `branch` | string | yes |
+| `rule`, `rule_message`, `file_path` | string | yes |
+| `line_no` | int | yes |
+| `message_type` | `start_generate` \| `start_apply` \| `followup` | yes |
+| `id`, `vulnerability_id`, `hub_id`, `session_id`, `user_message`, `user_email` | optional | |
+
+**Example — generate**
+
+```bash
+curl -N -X POST 'http://localhost:8588/sast-remediation/v1/fix?mode=generate' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "rule": "python.lang.security.audit.sqli",
+    "rule_message": "Possible SQL injection",
+    "file_path": "app/db.py",
+    "line_no": 42,
+    "message_type": "start_generate"
+  }'
+```
+
+Apply uses the same body with `mode=apply` (service method: `process_approval`).
+
+---
+
+## CSPM remediation
+
+### `POST /cspm-remediation/v1/fix`
+
+**Query**
+
+| Param | Values | Required |
+|-------|--------|----------|
+| `context` | `cloud` \| `code` | no |
+
+**Gate:** `CSPM_ENABLED` must be `true` or response is **403**.
+
+**No apply mode** — always generate/stream.
+
+**Body (`CSPMRemediationRequest`)** — most fields optional; provide what the context needs:
+
+| Field | Purpose |
+|-------|---------|
+| `token`, `platform`, `organization`, `repository`, `branch` | Code/IaC clone |
+| `rule`, `rule_message`, `file_path`, `line_no` | Finding location |
+| `artifact_sha`, `commit_sha` | Networkmap / deployment linkage |
+| `item_id`, `cloud_provider`, `cloud_name`, `affected_resource`, `details` | Cloud / blast-radius |
+| `message_type` | default `start_generate` |
+| `session_id`, `user_message`, `id`, `hub_id`, `vulnerability_id`, `user_email` | Session & tracking |
+
+**Example**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cspm-remediation/v1/fix?context=code' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "infra",
+    "branch": "main",
+    "rule": "CKV_AWS_1",
+    "rule_message": "S3 bucket is public",
+    "file_path": "terraform/s3.tf",
+    "line_no": 10,
+    "artifact_sha": "sha256:...",
+    "message_type": "start_generate"
+  }'
+```
+
+---
+
+## BIR (Base Image Remediation)
+
+### `POST /bir-remediation/v1/fix`
+
+**Query:** `mode=generate` only (default)
+
+**Body (`FixRequest`)**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `dockerfile` | string | yes | Full Dockerfile contents |
+| `component` | string | yes | Image / package component |
+| `version` | string | yes | Current version |
+| `purl` | string | yes | Package URL |
+| `category` | string | yes | Component category |
+| `vulnerabilities` | object[] | yes | **Multiple vulns supported** |
+| `message_type` | string | yes | `start_generate` \| `start_apply` \| `followup` |
+| `in_dockerfile` | bool | no | default `true` |
+| `line_number`, `docker_instruction` | optional | | Location hints |
+| `id`, `vulnerability_id`, `hub_id`, `session_id`, `user_message`, `user_email` | optional | |
+
+No git/PR apply path.
+
+**Example**
+
+```bash
+curl -N -X POST 'http://localhost:8588/bir-remediation/v1/fix?mode=generate' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "dockerfile": "FROM ubuntu:20.04\n...",
+    "component": "ubuntu",
+    "version": "20.04",
+    "purl": "pkg:oci/ubuntu@20.04",
+    "category": "os",
+    "vulnerabilities": [
+      {"id": "CVE-2024-1", "severity": "HIGH"},
+      {"id": "CVE-2024-2", "severity": "MEDIUM"}
+    ],
+    "message_type": "start_generate"
+  }'
+```
+
+---
+
+## False-positive detection
+
+Not SSE. Uses async create + poll.
+
+### `POST /trigger`
+
+Creates a run and starts background analysis.
+
+**Body (`TriggerRequest`)**
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `repositoryUrl` | string | yes | **https only**; SSRF checks; optional `FP_ALLOWED_GIT_HOSTS` |
+| `branch` | string | yes | |
+| `trackID` | string | yes | Unique run id |
+| `filePath` | string | yes | S3 `bucket/key` for findings JSON |
+| `AWS_ACCESS_KEY_ID` | string | yes | |
+| `AWS_SECRET_ACCESS_KEY` | string | yes | |
+| `S3_ENDPOINT_URL` | string | yes | |
+| `commit` | string | no | Prefer full 40-char SHA |
+| `token` | string | no | Git clone token |
+| `scan_type` | string | no | default `sast` |
+
+| Status | Meaning |
+|--------|---------|
+| **201** | Created / started |
+| **409** | Duplicate `trackID` |
+| **500** | Failed to create |
+
+### `GET /status?trackID=<id>`
+
+| Status | Meaning |
+|--------|---------|
+| **200** | Completed (includes progress counts) |
+| **208** | Pending / in progress |
+| **404** | Unknown track |
+| **500** | Failed run |
+
+---
+
+## Capability matrix
+
+| API | Generate SSE | Apply / PR | Git clone | DB remediations | Multi-vuln body |
+|-----|--------------|------------|-----------|-----------------|-----------------|
+| CVE | Yes | Yes | Yes | If enabled | No |
+| SAST | Yes | Yes | Yes | If enabled | No |
+| CSPM | Yes | No | Code context | No | N/A |
+| BIR | Yes | No | No | If enabled | **Yes** (`vulnerabilities[]`) |
+| FP | No (poll) | N/A | Yes | FP tables | N/A |
+
+---
+
+## Auth notes
+
+| Hop | Auth in this service |
+|-----|----------------------|
+| Caller → remediation API | No API-key middleware (rely on network / gateway) |
+| Remediation → Git SCM | Request body `token` |
+| Remediation → CSPM MCP | None (HTTP JSON headers only) |
+| Remediation → Claude | Process env / Claude CLI credentials |
+| FP → S3 | AWS keys in trigger body |
+| FP → Git | Optional `token` in trigger body |
