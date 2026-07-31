@@ -62,21 +62,23 @@ class BIRRemediationService:
     ):
         streamer = EventStreamer()
         try:
-            if message_type == "start_generate":
-                await self.db_manager.save_remediation(
-                    self.remediation_id,
-                    self.vulnerability_id,
-                    self.hub_id,
-                    Status.STARTED,
-                    {"pr_link": "", "fix_branch": "", "conversation": None},
-                )
-
             if user_message and message_type == "followup":
                 streamer.emit("user", user_message)
 
             async for data in self.agent.solutionize(
                 session_id, self.dockerfile, self.vulnerability, message_type, user_message
             ):
+                if data.get("type") == "system":
+                    self.vulnerability_id = data["data"]["session_id"]
+                if message_type == "start_generate":
+                    await self.db_manager.save_remediation(
+                        self.remediation_id,
+                        self.vulnerability_id,
+                        self.hub_id,
+                        Status.STARTED,
+                        {"pr_link": "", "fix_branch": "", "conversation": None, "agent": "BIR"},
+                    )
+
                 yield streamer.emit(raw_data=data)
 
         except Exception as e:
@@ -91,7 +93,7 @@ class BIRRemediationService:
                 self.vulnerability_id,
                 self.hub_id,
                 None,
-                {"conversation": streamer.all()},
+                {"conversation": streamer.all(), "agent": "BIR"},
             )
 
     

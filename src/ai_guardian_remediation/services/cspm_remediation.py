@@ -21,6 +21,13 @@ from ai_guardian_remediation.core.agents.cspm_remediation import (
 )
 from ai_guardian_remediation.core.agents.cspm_remediation.factory import get_cspm_agent
 
+from ai_guardian_remediation.common.db_manager import (
+    DatabaseManager,
+    NoOpDatabaseManager,
+)
+from ai_guardian_remediation.storage.db.db import Session
+from ai_guardian_remediation.storage.db.remediation import Status
+
 logger = logging.getLogger(__name__)
 
 
@@ -83,6 +90,10 @@ class CSPMRemediationService:
                 clone_path=self.clone_path,
                 token=git_token,
             )
+
+        self.db_manager = (
+            DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
+        )
 
     # ── Network map flow (artifact_sha based) ─────────────────────────────────
 
@@ -242,6 +253,17 @@ class CSPMRemediationService:
                 if data.get("type") == "content":
                     logger.info(f"[CSPM Agent]\n{data.get('content', '')}")
 
+                if data.get("type") == "system":
+                    self.vulnerability_id = data["data"]["session_id"]
+                if message_type == "start_generate":
+                    await self.db_manager.save_remediation(
+                        self.remediation_id,
+                        self.vulnerability_id,
+                        self.hub_id,
+                        Status.STARTED,
+                        {"conversation": None, "agent": "CSPM"},
+                    )
+
             if self.git_manager and self.clone_path:
                 diff = self.git_manager.calculate_branch_diff(
                     self.git_manager.get_current_branch()
@@ -249,11 +271,25 @@ class CSPMRemediationService:
                 if diff:
                     yield streamer.emit("diff", diff)
 
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.hub_id,
+                Status.FIX_GENERATED,
+            )
+
         except Exception as e:
             logger.error(f"Error in CSPM remediation: {e}")
             yield streamer.emit("error", str(e))
         finally:
             yield streamer.emit("done")
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.hub_id,
+                None,
+                {"conversation": streamer.all(), "agent": "CSPM"},
+            )
 
     async def cleanup(self):
         streamer = EventStreamer()

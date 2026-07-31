@@ -38,6 +38,9 @@ class Remediation(Base):
     completed_at = Column(DateTime(timezone=True))
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
     hub_id = Column(String)
+    user_liked = Column(Boolean, nullable=True)
+    user_feedback = Column(Text, nullable=True)
+    agent = Column(Text, nullable=True)
 
 
 class SQLRemediation:
@@ -161,3 +164,54 @@ class SQLRemediation:
         except Exception as e:
             logging.error(f"Failed to get remediations: {str(e)}")
             return []
+
+    def update_feedback(
+        self, remediation_id: str, user_liked: bool, user_feedback: Optional[str]
+    ) -> None:
+        try:
+            remediation = (
+                self.session.query(Remediation)
+                .filter_by(vulnerability_id=remediation_id)
+                .first()
+            )
+            if not remediation:
+                raise Exception(f"Could not find remediation with ID in database: {remediation_id}")
+
+            remediation.user_liked = user_liked
+            remediation.user_feedback = user_feedback
+            self.session.commit()
+        except Exception as e:
+            self.session.rollback()
+            logging.error(str(e))
+            raise
+
+def ensure_remediation_schema(engine) -> None:
+    """Idempotently reconcile the existing ``remediations`` table with the model.
+
+    ``Base.metadata.create_all`` creates missing tables but never adds missing
+    columns to a table that already exists. Databases created before
+    ``tenant_user_id`` and the learning-loop feedback columns were introduced
+    therefore lack them. This adds any that are absent and is a no-op once they
+    all exist.
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    if "remediations" not in insp.get_table_names():
+        return  # fresh DB — create_all() already built it with all columns
+    existing = {c["name"] for c in insp.get_columns("remediations")}
+    wanted = {
+        "user_liked": "BOOLEAN",
+        "user_feedback": "TEXT",
+        "agent": "TEXT",
+    }
+    missing = {name: coltype for name, coltype in wanted.items() if name not in existing}
+    if not missing:
+        return
+    try:
+        with engine.begin() as conn:
+            for name, coltype in missing.items():
+                logging.info("Migrating remediations table: adding %s column", name)
+                conn.execute(text(f"ALTER TABLE remediations ADD COLUMN {name} {coltype}"))
+    except Exception as exc:
+        logging.error("Failed to reconcile remediations schema: %s", exc)

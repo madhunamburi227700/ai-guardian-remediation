@@ -11,6 +11,7 @@ from ai_guardian_remediation.api import (
     sast_remediation,
     bir_remediation,
     false_positive as false_positive_api,
+    feedback,
 )
 from ai_guardian_remediation.config import Settings
 
@@ -70,7 +71,7 @@ async def lifespan(app: FastAPI):
 
     # Ensure the false-positive detection tables exist (additive; no-op if present).
     # Imported lazily so a DB-less deployment still starts.
-    from ai_guardian_remediation.storage.db.db import Session as _Session
+    from ai_guardian_remediation.storage.db.db import Session as _Session, Base
 
     if _Session is not None:
         from ai_guardian_remediation.storage.db import db as _db
@@ -87,6 +88,15 @@ async def lifespan(app: FastAPI):
             logger.info("False-positive detection schema ensured")
         except Exception:
             logger.exception("Failed to ensure false-positive detection schema")
+
+        try:
+            Base.metadata.create_all(bind=_db.engine)
+            from ai_guardian_remediation.storage.db.remediation import ensure_remediation_schema
+            ensure_remediation_schema(_db.engine)
+        except Exception as exc:
+            logging.warning(
+                "DB init failed (%s); continuing without DB persistence/caching", exc
+            )
 
     scheduler = schedule_tasks()
     logger.info("Scheduler started")
@@ -113,6 +123,7 @@ app.include_router(cve_remediation.router)
 app.include_router(cspm_remediation.router)
 app.include_router(bir_remediation.router)
 app.include_router(false_positive_api.router)
+app.include_router(feedback.router)
 
 
 @app.get("/healthz")
