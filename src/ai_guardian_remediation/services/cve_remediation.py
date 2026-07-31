@@ -124,14 +124,6 @@ class CVERemediationService:
                     "debug", f"The repo {self.git_remote_url} has been cloned"
                 )
 
-                await self.db_manager.save_remediation(
-                    self.remediation_id,
-                    self.vulnerability_id,
-                    self.hub_id,
-                    Status.STARTED,
-                    {"pr_link": "", "fix_branch": "", "conversation": None},
-                )
-
             if user_message and message_type == "followup":
                 streamer.emit("user", user_message)
 
@@ -143,6 +135,17 @@ class CVERemediationService:
             async for data in self.agent.solutionize(
                 session_id, self.cve_id, self.package, message_type, user_message
             ):
+                if data.get("type") == "system":
+                    self.vulnerability_id = data["data"]["session_id"]
+                if message_type == "start_generate":
+                    await self.db_manager.save_remediation(
+                        self.remediation_id,
+                        self.vulnerability_id,
+                        self.hub_id,
+                        Status.STARTED,
+                        {"pr_link": "", "fix_branch": "", "conversation": None, "agent": "CVE"},
+                    )
+
                 yield streamer.emit(raw_data=data)
 
             diff: str = self.git_manager.calculate_branch_diff(self.branch)
@@ -170,7 +173,7 @@ class CVERemediationService:
                 self.vulnerability_id,
                 self.hub_id,
                 None,
-                {"conversation": streamer.all()},
+                {"conversation": streamer.all(), "agent": "CVE"},
             )
 
     async def apply_fix(self):
