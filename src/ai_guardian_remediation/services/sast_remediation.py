@@ -263,16 +263,6 @@ class SASTRemediationService:
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")
 
-            # Audit event for remediation completed
-            audit.emit_event(
-                event_name=audit.REMEDIATION_COMPLETED_EVENT,
-                status=audit.EVENT_SUCCESS,
-                message="Remediation processing completed",
-                track_id=track_id,
-                team_id=self.hub_id,
-                details=self._audit_details(),
-            )
-
             fix_branch = create_branch_name_for_sast_remediation(
                 self.rule, self.line_no
             )
@@ -297,6 +287,17 @@ class SASTRemediationService:
                     rule_message=self.rule_message,
                     line_no=self.line_no,
                 ),
+            )
+
+            # Audit event for remediation completed — fired only once the PR
+            # has actually been raised, so REMEDIATION_COMPLETED.
+            audit.emit_event(
+                event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message="Remediation processing completed",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
             )
 
             # Audit event for PR creation success

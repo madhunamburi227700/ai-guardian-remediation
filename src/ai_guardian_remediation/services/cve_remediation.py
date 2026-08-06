@@ -258,16 +258,6 @@ class CVERemediationService:
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")
 
-            # Audit event for remediation completed
-            audit.emit_event(
-                event_name=audit.REMEDIATION_COMPLETED_EVENT,
-                status=audit.EVENT_SUCCESS,
-                message="Remediation processing completed",
-                track_id=track_id,
-                team_id=self.hub_id,
-                details=self._audit_details(),
-            )
-
             fix_branch = create_branch_name_for_cve_remediation(
                 self.cve_id, self.package
             )
@@ -287,6 +277,17 @@ class CVERemediationService:
                 source_branch=fix_branch,
                 title=f"fix: cve-{self.cve_id}-{self.package}",
                 body=pr_template.format(cve_id=self.cve_id, package=self.package),
+            )
+
+            # Audit event for remediation completed — only fires once the PR
+            # has actually been created.
+            audit.emit_event(
+                event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message="Remediation processing completed",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
             )
 
             # Audit event for PR raise
