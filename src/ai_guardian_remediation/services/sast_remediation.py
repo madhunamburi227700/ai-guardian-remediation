@@ -1,5 +1,6 @@
 import os
 import logging
+import uuid
 from typing import Optional
 
 from ai_guardian_remediation.common.db_manager import (
@@ -24,6 +25,7 @@ from ai_guardian_remediation.common.utils import (
 from ai_guardian_remediation.common.scm_providers.base import get_git_provider
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.audit import client as audit
 
 
 pr_template = """### Pull Request — Semgrep Rule Fix
@@ -110,12 +112,36 @@ class SASTRemediationService:
             DEFAULT_CLONE_TMP_DIRECTORY, DEFAULT_REMEDIATION_SUB_DIR, clone_dir
         )
 
+    # Audit events details section
+    def _audit_details(self):
+        return {
+            "vulnerability_id": self.vulnerability_id,
+            "agent": settings.REMEDIATION_AGENT,
+            "agent_category": "SAST_agent",
+        }
+
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
     ):
         streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        succeeded = False
+        agent_failed = False
+        failure_reason = None
+
         try:
             if message_type == "start_generate":
+
+                # Audit event for remediation requested
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_REQUESTED_EVENT,
+                    status=audit.EVENT_TRIGGERED,
+                    message=f"SAST remediation requested for rule {self.rule} in {self.git_remote_url} (branch: {self.branch})",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+
                 yield streamer.emit(
                     "debug", f"The repo {self.git_remote_url} is about to be cloned"
                 )
@@ -125,6 +151,16 @@ class SASTRemediationService:
                     raise Exception(
                         "The repository could not be cloned, check repository URL or access rights"
                     )
+
+                # Audit event for remediation started
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_STARTED_EVENT,
+                    status=audit.EVENT_STARTED,
+                    message="Remediation processing started",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
 
                 yield streamer.emit(
                     "debug", f"The repo {self.git_remote_url} has been cloned"
@@ -154,22 +190,62 @@ class SASTRemediationService:
 
                 yield streamer.emit(raw_data=data)
 
-            diff: str = self.git_manager.calculate_branch_diff(
-                self.git_manager.get_current_branch()
-            )
-            if diff:
-                yield streamer.emit("diff", diff)
+                # Check if the agent reported an error in its output
+                # Detect a Claude Code failure (token/usage limit, etc.) purely
+                # for the audit trail. Nothing extra is shown in the UI here —
+                if isinstance(data, dict) and data.get("type") == "result" and data.get("is_error"):
+                    agent_failed = True
+                    failure_reason = (
+                        data.get("result")
+                        or data.get("subtype")
+                        or data.get("message")
+                        or "Remediation agent reported an error"
+                    )
 
-            await self.db_manager.save_remediation(
-                self.remediation_id,
-                self.vulnerability_id,
-                self.hub_id,
-                Status.FIX_GENERATED if diff else Status.FIX_PENDING,
-            )
+            if agent_failed:
+                # Audit only — no UI emit, no raise. Skip diff/save-as-generated
+                # since the agent didn't actually finish successfully.
+                logging.error(f"Agent reported failure: {failure_reason}")
+
+                # Audit event for remediation failed
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_FAILED_EVENT,
+                    status=audit.EVENT_ERROR,
+                    message=f"Remediation failed: {failure_reason}",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+            else:
+                diff: str = self.git_manager.calculate_branch_diff(
+                    self.git_manager.get_current_branch()
+                )
+                if diff:
+                    yield streamer.emit("diff", diff)
+
+                await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.hub_id,
+                    Status.FIX_GENERATED if diff else Status.FIX_PENDING,
+                )
+
+                succeeded = True
 
         except Exception as e:
             logging.error(f"Error in streaming: {str(e)}")
             yield streamer.emit("error", str(e))
+
+            # Audit event for remediation failed
+            audit.emit_event(
+                event_name=audit.REMEDIATION_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"Remediation failed: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+
         finally:
             yield streamer.emit("done")
             await self.db_manager.save_remediation(
@@ -182,8 +258,20 @@ class SASTRemediationService:
 
     async def process_approval(self):
         streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")
+
+            # Audit event for remediation completed
+            audit.emit_event(
+                event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message="Remediation processing completed",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
 
             fix_branch = create_branch_name_for_sast_remediation(
                 self.rule, self.line_no
@@ -210,6 +298,17 @@ class SASTRemediationService:
                     line_no=self.line_no,
                 ),
             )
+
+            # Audit event for PR creation success
+            audit.emit_event(
+                event_name=audit.PR_RAISED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message=f"Pull request created: {pr_link}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+
             yield streamer.emit("debug", f"PR {pr_link} has been created.")
 
             await self.db_manager.save_remediation(
@@ -234,6 +333,16 @@ class SASTRemediationService:
 
         except Exception as e:
             yield streamer.emit("error", str(e))
+
+            # Audit event for PR creation failure
+            audit.emit_event(
+                event_name=audit.PR_RAISED_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"Failed to create pull request: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
         finally:
             yield streamer.emit("done")
             # if self.git_manager:

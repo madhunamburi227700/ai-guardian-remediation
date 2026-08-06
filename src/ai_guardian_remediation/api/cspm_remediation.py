@@ -8,6 +8,7 @@ from pydantic import BaseModel, field_validator
 
 from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.services.cspm_remediation import CSPMRemediationService
+from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
 
 logger = logging.getLogger(__name__)
 
@@ -15,9 +16,12 @@ router = APIRouter(prefix="/cspm-remediation", tags=["cspm-remediation"])
 
 
 class CSPMRemediationRequest(BaseModel):
-
+    model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
-    hub_id: Optional[str] = None
+    hub_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("team_id", "teamId"),
+    )
     vulnerability_id: Optional[str] = None
     session_id: Optional[str] = None
     token: Optional[str] = None

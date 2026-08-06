@@ -26,6 +26,8 @@ from ai_guardian_remediation.telemetry.metrics import (
     init_metrics,
     add_fastapi_telemetry,
 )
+# Audit imports
+from ai_guardian_remediation.audit.client import init_audit_client, close_audit_client
 
 # Logging setup
 if Settings.TELEMETRY_ENABLED:
@@ -68,6 +70,8 @@ async def lifespan(app: FastAPI):
             )
     else:
         logger.info("Telemetry disabled")
+    # Audit initialisation
+    init_audit_client()
 
     # Ensure the false-positive detection tables exist (additive; no-op if present).
     # Imported lazily so a DB-less deployment still starts.
@@ -109,6 +113,8 @@ async def lifespan(app: FastAPI):
     if Settings.TELEMETRY_ENABLED:
         shutdown()
 
+    # Audit shutdown
+    close_audit_client()
 # FastAPI app
 app = FastAPI(lifespan=lifespan)
 

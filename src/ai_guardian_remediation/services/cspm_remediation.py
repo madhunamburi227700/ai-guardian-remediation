@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from typing import Dict, Optional
 
 from ai_guardian_remediation.common.cspm_mcp_client import (
@@ -20,6 +21,7 @@ from ai_guardian_remediation.core.agents.cspm_remediation import (
     DEFAULT_REMEDIATION_SUB_DIR,
 )
 from ai_guardian_remediation.core.agents.cspm_remediation.factory import get_cspm_agent
+from ai_guardian_remediation.audit import client as audit
 
 from ai_guardian_remediation.common.db_manager import (
     DatabaseManager,
@@ -147,8 +149,6 @@ class CSPMRemediationService:
             and self.context == "cloud"
         )
 
-
-
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     def _get_cloned_path(
@@ -165,6 +165,15 @@ class CSPMRemediationService:
         )
         return os.path.join(DEFAULT_CLONE_TMP_DIRECTORY, DEFAULT_REMEDIATION_SUB_DIR, clone_dir)
 
+    # Audit details section for the remediation event
+    def _audit_details(self):
+        return {
+            "vulnerability_id": self.vulnerability_id,
+            "agent": settings.REMEDIATION_AGENT,
+            "agent_category": "CSPM_agent",
+            "context": self.context,
+        }
+
     # ── Main flow ─────────────────────────────────────────────────────────────
 
     async def generate_fix(
@@ -174,12 +183,29 @@ class CSPMRemediationService:
         user_message: str = None,
     ):
         streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        succeeded = False
+        agent_failed = False
+        failure_reason = None
+
         try:
             # ── Fetch infrastructure context ──────────────────────────────────
             networkmap = ""
             blast_radius = ""
-            
+
             if message_type == "start_generate":
+
+                # Audit event for Remediation Request
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_REQUESTED_EVENT,
+                    status=audit.EVENT_TRIGGERED,
+                    message=f"CSPM remediation requested for rule {self.rule}"
+                    + (f" in {self.git_remote_url} (branch: {self.branch})" if self.context != "cloud" else f" on resource {self.resource_id}"),
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+
                 # ── Code flow: clone repo ─────────────────────────────────────────
                 if self.context != "cloud":
                     if self.git_manager:
@@ -192,7 +218,15 @@ class CSPMRemediationService:
                     if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
                         raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
 
-
+                # Audit event for Remediation Started
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_STARTED_EVENT,
+                    status=audit.EVENT_STARTED,
+                    message="CSPM remediation processing started",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
 
                 if self._can_fetch_networkmap():
                     # Standard flow: networkmap → resource params → blast radius
@@ -264,6 +298,22 @@ class CSPMRemediationService:
                         {"conversation": None, "agent": "CSPM"},
                     )
 
+                # Detect agent-level failures (e.g. usage-limit hit) that the SDK reports
+                # via a result message instead of raising an exception, so they get
+                # logged to the audit trail even though the stream technically "succeeds".
+                if data.get("type") == "result" and data.get("is_error"):
+                    agent_failed = True
+                    failure_reason = (
+                        data.get("result")
+                        or data.get("subtype")
+                        or data.get("message")
+                        or "Remediation agent reported an error"
+                    )
+
+            # it's what routes execution into, the except block below so REMEDIATION_FAILED_EVENT fires instead of REMEDIATION_COMPLETED_EVENT
+            if agent_failed:
+                raise Exception(failure_reason)
+
             if self.git_manager and self.clone_path:
                 diff = self.git_manager.calculate_branch_diff(
                     self.git_manager.get_current_branch()
@@ -278,9 +328,24 @@ class CSPMRemediationService:
                 Status.FIX_GENERATED,
             )
 
+            succeeded = True
+
         except Exception as e:
             logger.error(f"Error in CSPM remediation: {e}")
-            yield streamer.emit("error", str(e))
+
+            if not agent_failed:
+                yield streamer.emit("error", str(e))
+
+            # Audit event for Remediation Failed
+            audit.emit_event(
+                event_name=audit.REMEDIATION_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"CSPM remediation failed: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+
         finally:
             yield streamer.emit("done")
             await self.db_manager.save_remediation(
@@ -290,6 +355,17 @@ class CSPMRemediationService:
                 None,
                 {"conversation": streamer.all(), "agent": "CSPM"},
             )
+
+            # Audit event for Remediation completed
+            if succeeded and message_type == "start_generate":
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                    status=audit.EVENT_SUCCESS,
+                    message="CSPM remediation processing completed",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
 
     async def cleanup(self):
         streamer = EventStreamer()

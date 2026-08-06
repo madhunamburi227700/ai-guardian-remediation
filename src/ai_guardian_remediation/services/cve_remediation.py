@@ -1,4 +1,5 @@
 import os
+import uuid
 from typing import Optional
 
 from ai_guardian_remediation.common.db_manager import (
@@ -27,6 +28,7 @@ import logging
 
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.audit import client as audit
 
 
 pr_template = """### Pull Request — CVE Fix
@@ -105,12 +107,36 @@ class CVERemediationService:
             DEFAULT_CLONE_TMP_DIRECTORY, DEFAULT_REMEDIATION_SUB_DIR, clone_dir
         )
 
+    # Audit details section for the remediation event
+    def _audit_details(self):
+        return {
+            "vulnerability_id": self.cve_id,
+            "agent": settings.REMEDIATION_AGENT,
+            "agent_category": "CVE_agent",
+        }
+
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
     ):
         streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        succeeded = False
+        agent_failed = False
+        failure_reason = None
+
         try:
             if message_type == "start_generate":
+
+                # Audit event for remediation requested
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_REQUESTED_EVENT,
+                    status=audit.EVENT_TRIGGERED,
+                    message=f"CVE remediation requested in {self.git_remote_url} (branch: {self.branch})",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+
                 yield streamer.emit(
                     "debug", f"The repo {self.git_remote_url} is about to be cloned"
                 )
@@ -120,6 +146,17 @@ class CVERemediationService:
                     raise Exception(
                         "The repository could not be cloned, try checking whether the token entered has the right permissions"
                     )
+
+                # Audit event for remediation started
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_STARTED_EVENT,
+                    status=audit.EVENT_STARTED,
+                    message="Remediation processing started",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+
                 yield streamer.emit(
                     "debug", f"The repo {self.git_remote_url} has been cloned"
                 )
@@ -148,21 +185,59 @@ class CVERemediationService:
 
                 yield streamer.emit(raw_data=data)
 
-            diff: str = self.git_manager.calculate_branch_diff(self.branch)
+                # Check if the agent reported an error in its output
+                # Detect a Claude Code failure (token/usage limit, etc.) purely
+                # for the audit trail. Nothing extra is shown in the UI here —
+                if isinstance(data, dict) and data.get("type") == "result" and data.get("is_error"):
+                    agent_failed = True
+                    failure_reason = (
+                        data.get("result")
+                        or data.get("subtype")
+                        or data.get("message")
+                        or "Remediation agent reported an error"
+                    )
 
-            if diff != "":
-                yield streamer.emit("diff", diff)
+            if agent_failed:
+                # Audit only — no UI emit, no raise. Skip diff/save-as-generated
+                # since the agent didn't actually finish successfully.
+                logging.error(f"Agent reported failure: {failure_reason}")
 
-            await self.db_manager.save_remediation(
-                self.remediation_id,
-                self.vulnerability_id,
-                self.hub_id,
-                Status.FIX_GENERATED if diff else Status.FIX_PENDING,
-            )
+                audit.emit_event(
+                    event_name=audit.REMEDIATION_FAILED_EVENT,
+                    status=audit.EVENT_ERROR,
+                    message=f"Remediation failed: {failure_reason}",
+                    track_id=track_id,
+                    team_id=self.hub_id,
+                    details=self._audit_details(),
+                )
+            else:
+                diff: str = self.git_manager.calculate_branch_diff(self.branch)
+
+                if diff != "":
+                    yield streamer.emit("diff", diff)
+
+                await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.hub_id,
+                    Status.FIX_GENERATED if diff else Status.FIX_PENDING,
+                )
+
+                succeeded = True
 
         except Exception as e:
             logging.error(f"Error in streaming: {str(e)}")
             yield streamer.emit("error", str(e))
+
+            # Audit event for remediation failed
+            audit.emit_event(
+                event_name=audit.REMEDIATION_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"Remediation failed: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
 
         finally:
             # Send completion marker
@@ -178,8 +253,20 @@ class CVERemediationService:
 
     async def apply_fix(self):
         streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")
+
+            # Audit event for remediation completed
+            audit.emit_event(
+                event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message="Remediation processing completed",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
 
             fix_branch = create_branch_name_for_cve_remediation(
                 self.cve_id, self.package
@@ -200,6 +287,16 @@ class CVERemediationService:
                 source_branch=fix_branch,
                 title=f"fix: cve-{self.cve_id}-{self.package}",
                 body=pr_template.format(cve_id=self.cve_id, package=self.package),
+            )
+
+            # Audit event for PR raise
+            audit.emit_event(
+                event_name=audit.PR_RAISED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message=f"Pull request created: {pr_link}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
             )
 
             yield streamer.emit("debug", f"PR {pr_link} has been created.")
@@ -226,6 +323,16 @@ class CVERemediationService:
 
         except Exception as e:
             yield streamer.emit("error", str(e))
+
+            # Audit event for Pr failed
+            audit.emit_event(
+                event_name=audit.PR_RAISED_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"Failed to create pull request: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
         finally:
             yield streamer.emit("done")
             # if self.git_manager:

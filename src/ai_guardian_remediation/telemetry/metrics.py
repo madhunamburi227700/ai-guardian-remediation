@@ -30,6 +30,7 @@ _requests_total:      Optional[Counter]   = None
 _request_duration:    Optional[Histogram] = None
 _http_errors_total:   Optional[Counter]   = None
 _http_error_body_size: Optional[Histogram] = None
+_remediation_events_total: Optional[Counter] = None
 _metrics_ready = False
 
 
@@ -41,6 +42,7 @@ def init_metrics(meter_provider=None) -> None:
     """
     global _requests_total, _request_duration
     global _http_errors_total, _http_error_body_size, _metrics_ready
+    global _remediation_events_total
 
     if _metrics_ready:
         return
@@ -80,12 +82,26 @@ def init_metrics(meter_provider=None) -> None:
             unit="By",
         )
 
+        _remediation_events_total = meter.create_counter(
+            name="remediation_events_total",
+            description="Remediation lifecycle events by event type and scan category",
+            unit="1",
+        )
+
         _metrics_ready = True
         logger.info("OTel metric instruments created")
 
     except Exception as exc:
-        logger.error(f"Failed to create OTel metric instruments: {exc}")
+        # Roll back any instruments created before the failure so a later
+        # retry of init_metrics() starts from a clean slate instead of
+        # risking duplicate same-named instruments on the meter.
+        _requests_total = None
+        _request_duration = None
+        _http_errors_total = None
+        _http_error_body_size = None
+        _remediation_events_total = None
         _metrics_ready = False
+        logger.error(f"Failed to create OTel metric instruments: {exc}")
         raise
 
 
@@ -99,6 +115,45 @@ def truncate(s: str, n: int = 512) -> str:
 
 def is_metrics_ready() -> bool:
     return _metrics_ready
+
+
+def _route_label(scope: dict) -> str:
+    """
+    Prefer the templated route path (e.g. "/scan/{id}") over the raw
+    resolved request path (e.g. "/scan/8f3a...") to avoid unbounded
+    Prometheus label cardinality from path parameters.
+
+    Starlette/FastAPI populate scope["route"] with a Route object that has
+    a .path attribute once routing has resolved — but this may not be set
+    yet on some ASGI paths (e.g. before routing completes, or for raw ASGI
+    apps without a router), so fall back to scope["path"].
+    """
+    route = scope.get("route")
+    if route is not None and getattr(route, "path", None):
+        return route.path
+    return scope.get("path", "/")
+
+
+def record_remediation_event(event_name: str, agent_type: str = "unknown") -> None:
+    """Increment the remediation event counter. Safe no-op if metrics aren't ready."""
+    if not _metrics_ready or _remediation_events_total is None:
+        logger.warning(
+            "Dropped remediation metric (metrics not ready yet): event=%s agent_type=%s",
+            event_name,
+            agent_type,
+        )
+        return
+
+    logger.info(
+        "Recording remediation metric: event=%s agent_type=%s",
+        event_name,
+        agent_type,
+    )
+
+    try:
+        _remediation_events_total.add(1, {"event": event_name, "agent_type": agent_type})
+    except Exception as exc:
+        logger.warning(f"Failed to record remediation event metric: {exc}")
 
 
 # ── Core record function ──────────────────────────────────────────────────────
@@ -217,7 +272,7 @@ class TelemetryMiddleware:
                 loop.call_soon(
                     _record_metrics,
                     scope.get("method", "UNKNOWN"),
-                    scope.get("path", "/"),
+                    _route_label(scope),
                     status_code,
                     duration,
                     error_body,
@@ -233,7 +288,7 @@ class TelemetryMiddleware:
         if not is_streaming:
             _record_metrics(
                 method       = scope.get("method", "UNKNOWN"),
-                path         = scope.get("path", "/"),
+                path         = _route_label(scope),
                 status_code  = status_code,
                 duration     = time.monotonic() - start_time,
                 error_body   = b"".join(error_body_chunks),

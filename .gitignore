@@ -50,3 +50,6 @@ Thumbs.db
 #App specific
 clone-tmp/
 manifests/secret.yaml
+
+# Sensitive files
+github_token.txt

@@ -7,15 +7,19 @@ from ai_guardian_remediation.services.cve_remediation import (
     CVERemediationService,
 )
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
 from enum import Enum
 import logging
 
 
 class FixRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
     vulnerability_id: Optional[str] = None
-    hub_id: Optional[str] = None
+    hub_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("team_id", "teamId"),
+    )
     session_id: Optional[str] = None
     token: str
     platform: str
