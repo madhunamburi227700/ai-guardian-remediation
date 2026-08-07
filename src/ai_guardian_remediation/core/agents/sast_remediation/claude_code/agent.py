@@ -79,8 +79,8 @@ class ClaudeCodeSASTAgent(SASTRemediationAgent):
                 system_prompt=AGENT_SYSTEM_PROMPT,
                 tools={"type": "preset", "preset": "claude_code"},
                 cwd=Path(self.clone_path),
-                disallowed_tools=["Write"],
-                allowed_tools=["Read",  "Bash", "WebSearch", "WebFetch"],
+                disallowed_tools=["Write", "WebSearch", "WebFetch"],
+                allowed_tools=["Read", "Bash", "Glob", "Grep"],
                 permission_mode="acceptEdits",  # auto-accept file edits
                 resume=session_id,
                 thinking={"type": "disabled"},
