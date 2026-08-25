@@ -28,6 +28,7 @@ class SASTFixRequest(BaseModel):
     token: str
     platform: str
     organization: str
+    azure_organization: Optional[str] = None
     repository: str
     branch: str
     rule: str
@@ -73,6 +74,7 @@ async def fix_sast_remediation(
             remediation_id=input.id,
             hub_id=input.hub_id,
             user_email=input.user_email,
+            azure_organization=input.azure_organization,
         )
 
         match mode:

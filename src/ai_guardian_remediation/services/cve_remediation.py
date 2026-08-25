@@ -20,7 +20,7 @@ from ai_guardian_remediation.common.git_manager import GitRepoManager
 
 from ai_guardian_remediation.common.utils import (
     get_clone_directory_name,
-    generate_repo_url,
+    resolve_repo_url,
     create_branch_name_for_cve_remediation,
 )
 
@@ -52,9 +52,10 @@ class CVERemediationService:
         remediation_id: str = None,
         hub_id: str = None,
         user_email: Optional[str] = None,
+        azure_organization: Optional[str] = None,
     ):
         # TODO: Change this for other SCMs
-        self.git_remote_url = generate_repo_url(platform, organization, repository)
+        self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
         self.cve_id = cve_id
         self.package = package
         self.vulnerability_id = vulnerability_id

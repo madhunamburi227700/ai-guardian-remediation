@@ -24,6 +24,7 @@ class FixRequest(BaseModel):
     token: str
     platform: str
     organization: str
+    azure_organization: Optional[str] = None
     repository: str
     cve_id: str
     package: str
@@ -73,6 +74,7 @@ async def fix(
             remediation_id=input.id,
             hub_id=input.hub_id,
             user_email=input.user_email,
+            azure_organization=input.azure_organization,
         )
 
         match mode:
