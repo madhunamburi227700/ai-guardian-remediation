@@ -14,7 +14,7 @@ from ai_guardian_remediation.common.cspm_mcp_client import (
 )
 from ai_guardian_remediation.common.event_streamer import EventStreamer
 from ai_guardian_remediation.common.git_manager import GitRepoManager
-from ai_guardian_remediation.common.utils import get_clone_directory_name, generate_repo_url
+from ai_guardian_remediation.common.utils import get_clone_directory_name, resolve_repo_url
 from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.core.agents.cspm_remediation import (
     DEFAULT_CLONE_TMP_DIRECTORY,
@@ -57,6 +57,7 @@ class CSPMRemediationService:
         affected_resource: Optional[str] = None,
         details: Optional[str] = None,
         context: Optional[str] = None,
+        azure_organization: Optional[str] = None,
     ):
         self.rule = rule
         self.rule_message = rule_message
@@ -81,7 +82,7 @@ class CSPMRemediationService:
             self.clone_path = ""
             self.git_manager = None
         else:
-            self.git_remote_url = generate_repo_url(platform, organization, repository)
+            self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
             self.branch = branch
             self.clone_path = self._get_cloned_path(
                 branch, rule, file_path, line_no, vulnerability_id, remediation_id

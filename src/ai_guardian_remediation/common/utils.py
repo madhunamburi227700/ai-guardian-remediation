@@ -58,18 +58,38 @@ def detect_provider(remote_url):
         return "github"
     elif "bitbucket.org" in url:
         return "bitbucket"
+    elif "dev.azure.com" in url or "visualstudio.com" in url:
+        return "azure"
     else:
         return "unknown"
 
 
-def generate_repo_url(platform: str, organization: str, repository: str) -> str:
+def generate_repo_url(platform: str, organization: str, repository: str, project: str = None) -> str:
     platform = platform.lower()
     if platform == "github":
         return f"https://github.com/{organization}/{repository}"
     elif platform == "bitbucket":
         return f"https://bitbucket.org/{organization}/{repository}"
+    elif platform == "azure":
+        if not project:
+            raise ValueError("Azure DevOps requires a 'project' in addition to organization/repository")
+        return f"https://dev.azure.com/{organization}/{project}/_git/{repository}"
     else:
         raise ValueError(f"Unsupported platform: {platform}")
+
+def resolve_repo_url(platform: str, organization: str, repository: str, azure_organization: str | None = None) -> str:
+    """
+    Build the SCM repo URL, correcting the Azure DevOps org/project mismatch.
+
+    - azure: `azure_organization` is the real Azure DevOps organization;
+      the generic `organization` field is actually the Azure DevOps project.
+    - github/bitbucket: `organization` is used as-is, no project involved.
+    """
+    if platform.lower() == "azure":
+        if not azure_organization:
+            raise ValueError("Azure platform requires 'azure_organization'")
+        return generate_repo_url(platform, azure_organization, repository, organization)
+    return generate_repo_url(platform, organization, repository)
 
 
 # CVE utils

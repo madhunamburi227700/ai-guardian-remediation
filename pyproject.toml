@@ -26,6 +26,7 @@ dependencies = [
     "boto3>=1.43.36",
     "atlassian-python-api>=4.0.7",
     "ssd-audit-sdk",
+    "azure-devops>=7.1.0b4",
 ]
 
 [project.scripts]

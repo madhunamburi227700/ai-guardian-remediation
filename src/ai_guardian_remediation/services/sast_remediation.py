@@ -20,7 +20,7 @@ from ai_guardian_remediation.common.git_manager import GitRepoManager
 from ai_guardian_remediation.common.utils import (
     get_clone_directory_name,
     create_branch_name_for_sast_remediation,
-    generate_repo_url,
+    resolve_repo_url,
 )
 from ai_guardian_remediation.common.scm_providers.base import get_git_provider
 from ai_guardian_remediation.storage.db.db import Session
@@ -53,10 +53,11 @@ class SASTRemediationService:
         remediation_id: str = None,
         hub_id: str = None,
         user_email: Optional[str] = None,
+        azure_organization: Optional[str] = None,
     ):
         # TODO: Verify that this url is github and is able to get the root url
         # TODO: Some initial checks
-        self.git_remote_url = generate_repo_url(platform, organization, repository)
+        self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
         self.branch = branch
         self.git_token = git_token
         self.clone_path = self._get_cloned_path(

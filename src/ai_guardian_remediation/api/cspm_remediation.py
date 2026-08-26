@@ -27,6 +27,7 @@ class CSPMRemediationRequest(BaseModel):
     token: Optional[str] = None
     platform: Optional[str] = None
     organization: Optional[str] = None
+    azure_organization: Optional[str] = None
     repository: Optional[str] = None
     branch: Optional[str] = None
     rule: Optional[str] = None
@@ -74,6 +75,7 @@ async def cspm_remediation(
             platform=input.platform,
             organization=input.organization,
             repository=input.repository,
+            azure_organization=input.azure_organization,
             branch=input.branch,
             rule=input.rule,
             rule_message=input.rule_message,

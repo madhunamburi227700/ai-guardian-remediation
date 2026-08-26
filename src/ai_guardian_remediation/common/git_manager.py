@@ -25,30 +25,34 @@ class GitRepoManager:
 
     def _git_exec(self, *args):
         git_cmd = git.cmd.Git()
+        env = dict(
+            os.environ,
+            GIT_TERMINAL_PROMPT="0",
+            GIT_ASKPASS="",
+            GCM_INTERACTIVE="never",
+            GIT_CONFIG_NOSYSTEM="1",   # ignore system-level credential.helper overrides
+        )
 
         if self.token:
             if "bitbucket.org" in self.repo_url:
-
-                # Bitbucket → x-token-auth Basic auth
                 auth_str = f"x-token-auth:{self.token}"
-                b64_auth = base64.b64encode(auth_str.encode()).decode()
-                return git_cmd.execute([
-                    "git",
-                    "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
-                    *args
-                ])
+            elif "dev.azure.com" in self.repo_url or "visualstudio.com" in self.repo_url:
+                auth_str = f":{self.token}"
             else:
-
-                # GitHub → x-access-token Basic auth
                 auth_str = f"x-access-token:{self.token}"
-                b64_auth = base64.b64encode(auth_str.encode()).decode()
-                return git_cmd.execute([
+
+            b64_auth = base64.b64encode(auth_str.encode()).decode()
+            return git_cmd.execute(
+                [
                     "git",
                     "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
-                    *args
-                ])
+                    "-c", "credential.helper=",   # explicitly empty, overrides any configured helper
+                    *args,
+                ],
+                env=env,
+            )
         else:
-            return git_cmd.execute(["git", *args])
+            return git_cmd.execute(["git", *args], env=env)
 
     def get_default_branch(self) -> str:
         try:
