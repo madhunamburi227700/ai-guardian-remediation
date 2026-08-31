@@ -14,7 +14,7 @@ from claude_agent_sdk import (
 )
 
 from ai_guardian_remediation.core.agents.cve_remediation.claude_code.prompts import (
-    SOLUTIONIZE_PROMPT,
+    SOLUTIONIZE_PACKAGE_PROMPT
 )
 from ai_guardian_remediation.config import settings
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
@@ -62,7 +62,7 @@ class ClaudeCode(CVERemediationAgent):
             message = self._init_query_solutionize(cve_id, package)
         async with ClaudeSDKClient(
             options=ClaudeAgentOptions(
-                system_prompt=SOLUTIONIZE_PROMPT,
+                system_prompt=SOLUTIONIZE_PACKAGE_PROMPT,
                 tools={"type": "preset", "preset": "claude_code"},
                 cwd=Path(self.clone_path),
                 disallowed_tools=["Write"],

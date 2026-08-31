@@ -107,7 +107,98 @@ curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix?mode=apply' \
   }'
 ```
 
-> Multi-CVE batching is **not** supported: use one request per `cve_id`.
+> This endpoint takes a single `cve_id`. To remediate multiple CVE/GHSA ids against one package in a single agent session, use `/v1/fix-bulk` below.
+
+---
+
+### `POST /cve-remediation/v1/fix-bulk`
+
+Same generate/apply model as `/v1/fix`, but accepts **multiple** CVE/GHSA ids for one package and resolves them together in a single agent session. Service: `CVEBulkRemediationService` (subclass of `CVERemediationService` — `generate_fix` is shared/unmodified; `apply_fix` is overridden for bulk branch/PR naming).
+
+**Query**
+
+| Param | Values | Required |
+|-------|--------|----------|
+| `mode` | `generate` \| `apply` | Yes |
+
+**Body (`BulkFixRequest`)**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `token` | string | yes | SCM access token |
+| `platform` | string | yes | `github` or `bitbucket` |
+| `organization` | string | yes | Org / workspace |
+| `repository` | string | yes | Repo name |
+| `cve_ids` | string[] | yes | One or more CVE/GHSA ids, must be non-empty |
+| `package` | string | yes | Affected package (shared by all `cve_ids`) |
+| `message_type` | string | yes | `start_generate` \| `start_apply` \| `followup` |
+| `branch` | string | no | Defaults via remote HEAD if omitted |
+| `session_id` | string | no | Resume prior agent session (required for `followup`) |
+| `user_message` | string | no | Required for meaningful follow-ups |
+| `user_email` | string | no | Approval email recipient |
+| `id` | string | no | Remediation id |
+| `vulnerability_id` | string | no | Finding id |
+| `hub_id` | string | no | Hub correlation id |
+
+`message_type` only affects behavior when `mode=generate`; `apply_fix` (`mode=apply`) ignores it and always runs the same commit/PR flow.
+
+**Example — generate (start_generate)**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix-bulk?mode=generate' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "cve_ids": ["CVE-2024-1234", "CVE-2024-5678"],
+    "package": "lodash",
+    "message_type": "start_generate",
+    "vulnerability_id": "vuln-1"
+  }'
+```
+
+**Example — generate (followup)**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix-bulk?mode=generate' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "cve_ids": ["CVE-2024-1234", "CVE-2024-5678"],
+    "package": "lodash",
+    "message_type": "followup",
+    "session_id": "<session_id-from-prior-result-event>",
+    "user_message": "Yes, please go ahead and apply the recommended upgrade."
+  }'
+```
+
+**Example — apply**
+
+```bash
+curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix-bulk?mode=apply' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "token": "<scm-token>",
+    "platform": "github",
+    "organization": "acme",
+    "repository": "payments",
+    "branch": "main",
+    "cve_ids": ["CVE-2024-1234", "CVE-2024-5678"],
+    "package": "lodash",
+    "message_type": "start_apply",
+    "user_email": "dev@acme.com",
+    "vulnerability_id": "vuln-1"
+  }'
+```
+
+PR branch/commit are keyed off `cve_ids[0]`; PR title is `fix: cve-remediation-<package>` (not tied to one id) and the PR body lists all `cve_ids`.
 
 ---
 
@@ -285,7 +376,8 @@ Creates a run and starts background analysis.
 
 | API | Generate SSE | Apply / PR | Git clone | DB remediations | Multi-vuln body |
 |-----|--------------|------------|-----------|-----------------|-----------------|
-| CVE | Yes | Yes | Yes | If enabled | No |
+| CVE (`/v1/fix`) | Yes | Yes | Yes | If enabled | No |
+| CVE (`/v1/fix-bulk`) | Yes | Yes | Yes | If enabled | **Yes** (`cve_ids[]`) |
 | SAST | Yes | Yes | Yes | If enabled | No |
 | CSPM | Yes | No | Code context | No | N/A |
 | BIR | Yes | No | No | If enabled | **Yes** (`vulnerabilities[]`) |

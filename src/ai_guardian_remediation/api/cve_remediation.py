@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
-from typing import Annotated, Optional, Literal
+from typing import Annotated, List, Optional, Literal
 
 from ai_guardian_remediation.services.cve_remediation import (
     CVERemediationService,
+    CVEBulkRemediationService,
 )
 
 from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
@@ -37,6 +38,39 @@ class FixRequest(BaseModel):
     def empty_string_to_none(cls, v):
         if v == "":
             return None
+        return v
+
+
+class BulkFixRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: Optional[str] = None
+    vulnerability_id: Optional[str] = None
+    hub_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("team_id", "teamId"),
+    )
+    session_id: Optional[str] = None
+    token: str
+    platform: str
+    organization: str
+    repository: str
+    cve_ids: List[str]
+    package: str
+    branch: Optional[str] = None
+    message_type: Literal["start_generate", "start_apply", "followup"]
+    user_message: Optional[str] = None
+    user_email: Optional[str] = None
+
+    @field_validator("session_id")
+    def empty_string_to_none(cls, v):
+        if v == "":
+            return None
+        return v
+
+    @field_validator("cve_ids")
+    def cve_ids_must_be_non_empty(cls, v):
+        if not v:
+            raise ValueError("cve_ids must contain at least one CVE/GHSA ID")
         return v
 
 
@@ -94,5 +128,57 @@ async def fix(
                     media_type="text/event-stream",
                 )
 
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/v1/fix-bulk")
+async def fix_bulk(
+    input: BulkFixRequest,
+    mode: Annotated[ModeFix, Query()],
+):
+    logging.info(
+        "Received request to remediate CVEs %s in package %s in repo at %s using mode %s",
+        input.cve_ids,
+        input.package,
+        input.repository,
+        input.message_type,
+    )
+
+    try:
+        
+        remediation_service = CVEBulkRemediationService(
+            cve_ids=input.cve_ids,
+            package=input.package,
+            git_token=input.token,
+            platform=input.platform,
+            organization=input.organization,
+            repository=input.repository,
+            branch=input.branch,
+            vulnerability_id=input.vulnerability_id,
+            remediation_id=input.id,
+            hub_id=input.hub_id,
+            user_email=input.user_email,
+        )
+
+        match mode:
+            case ModeFix.generate:
+                return StreamingResponse(
+                    remediation_service.generate_fix(
+                        input.session_id,
+                        input.message_type,
+                        input.user_message,
+                    ),
+                    media_type="text/event-stream",
+                )
+
+            case ModeFix.apply:
+                return StreamingResponse(
+                    remediation_service.apply_fix(),
+                    media_type="text/event-stream",
+                )
+
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

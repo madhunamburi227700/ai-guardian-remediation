@@ -37,6 +37,12 @@ pr_template = """### Pull Request — CVE Fix
 - Package: {package}
 """
 
+pr_bulk_template = """### Pull Request — CVE Fix
+
+- CVE IDs: {cve_ids}
+- Package: {package}
+"""
+
 
 class CVERemediationService:
     def __init__(
@@ -49,8 +55,8 @@ class CVERemediationService:
         repository: str,
         branch: str,
         vulnerability_id: str,
-        remediation_id: str = None,
-        hub_id: str = None,
+        remediation_id: Optional[str] = None,
+        hub_id: Optional[str] = None,
         user_email: Optional[str] = None,
         azure_organization: Optional[str] = None,
     ):
@@ -121,7 +127,6 @@ class CVERemediationService:
     ):
         streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
-        succeeded = False
         agent_failed = False
         failure_reason = None
 
@@ -223,8 +228,6 @@ class CVERemediationService:
                     self.hub_id,
                     Status.FIX_GENERATED if diff else Status.FIX_PENDING,
                 )
-
-                succeeded = True
 
         except Exception as e:
             logging.error(f"Error in streaming: {str(e)}")
@@ -339,6 +342,149 @@ class CVERemediationService:
             yield streamer.emit("done")
             # if self.git_manager:
             #     self.git_manager.cleanup_repo()
+
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.hub_id,
+                None,
+                {"conversation": streamer.all()},
+            )
+
+
+class CVEBulkRemediationService(CVERemediationService):
+    """
+    Handles remediation for multiple CVE/GHSA IDs affecting the same package.
+
+    Passes all IDs to the agent as a comma-separated string so the advisory
+    and implementation phases can address them in a single session. Branch
+    naming and PR body are adapted for the multi-CVE case.
+    """
+
+    def __init__(
+        self,
+        cve_ids: list[str],
+        package: str,
+        git_token: str,
+        platform: str,
+        organization: str,
+        repository: str,
+        branch: str,
+        vulnerability_id: str,
+        remediation_id: Optional[str] = None,
+        hub_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+    ):
+        self.cve_ids = cve_ids  # must be set before super().__init__ calls _get_cloned_path
+        super().__init__(
+            cve_id=", ".join(cve_ids),
+            package=package,
+            git_token=git_token,
+            platform=platform,
+            organization=organization,
+            repository=repository,
+            branch=branch,
+            vulnerability_id=vulnerability_id,
+            remediation_id=remediation_id,
+            hub_id=hub_id,
+            user_email=user_email,
+        )
+
+    def _get_cloned_path(self, repository, branch, cve_id, vulnerability_id, remediation_id):
+        # Use only the first CVE ID to keep the clone directory name short and stable.
+        return super()._get_cloned_path(
+            repository, branch, self.cve_ids[0], vulnerability_id, remediation_id
+        )
+
+    def _audit_details(self):
+        return {
+            "vulnerability_ids": self.cve_ids,
+            "agent": settings.REMEDIATION_AGENT,
+            "agent_category": "CVE_agent",
+        }
+
+    async def apply_fix(self):
+        streamer = EventStreamer()
+        track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+
+        try:
+            yield streamer.emit("debug", "Starting the process of creating a PR")
+
+            fix_branch = create_branch_name_for_cve_remediation(
+                self.cve_ids[0], self.package
+            )
+            self.git_manager.commit_to_branch(
+                fix_branch, f"fix: {self.cve_ids[0]}-{self.package}"
+            )
+
+            scm_provider = get_git_provider(
+                provider_type=self.provider,
+                repo_url=self.git_remote_url,
+                clone_path=self.clone_path,
+                token=self.git_token,
+            )
+
+            cve_ids_str = ", ".join(self.cve_ids)
+            pr_link = scm_provider.create_pull_request(
+                target_branch=self.branch,
+                source_branch=fix_branch,
+                title=f"fix: cve-remediation-{self.package}",
+                body=pr_bulk_template.format(cve_ids=cve_ids_str, package=self.package),
+            )
+
+            audit.emit_event(
+                event_name=audit.REMEDIATION_COMPLETED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message="Remediation processing completed",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+
+            audit.emit_event(
+                event_name=audit.PR_RAISED_EVENT,
+                status=audit.EVENT_SUCCESS,
+                message=f"Pull request created: {pr_link}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+
+            yield streamer.emit("debug", f"PR {pr_link} has been created.")
+
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.hub_id,
+                Status.PR_RAISED,
+                {"pr_link": pr_link, "fix_branch": fix_branch},
+            )
+
+            self.email_manager.send_approval_notification(
+                {
+                    "repository": self.git_remote_url,
+                    "branch": fix_branch,
+                    "pr_url": pr_link,
+                    "finding": cve_ids_str,
+                }
+            )
+
+            if self.git_manager:
+                self.git_manager.cleanup_repo()
+
+        except Exception as e:
+            yield streamer.emit("error", str(e))
+
+            audit.emit_event(
+                event_name=audit.PR_RAISED_FAILED_EVENT,
+                status=audit.EVENT_ERROR,
+                message=f"Failed to create pull request: {str(e)}",
+                track_id=track_id,
+                team_id=self.hub_id,
+                details=self._audit_details(),
+            )
+        finally:
+            yield streamer.emit("done")
 
             await self.db_manager.save_remediation(
                 self.remediation_id,
