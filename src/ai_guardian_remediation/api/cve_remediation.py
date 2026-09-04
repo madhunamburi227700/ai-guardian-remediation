@@ -12,16 +12,22 @@ from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
 from enum import Enum
 import logging
 
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
+
 
 class FixRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
-    vulnerability_id: Optional[str] = None
-    hub_id: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("team_id", "teamId"),
-    )
+    vulnerability_id: str
+    team_id: str
     session_id: Optional[str] = None
+    scan_id: str
+    scan_type: Optional[str] = None
+    project_id: str
+    project_name: str
+    severity: Optional[Severity] = None
+    vulnerability_description: Optional[str] = None
+    context_type: Optional[str] = None
+    started_by: Optional[str] = None
     token: str
     platform: str
     organization: str
@@ -45,7 +51,7 @@ class BulkFixRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
     vulnerability_id: Optional[str] = None
-    hub_id: Optional[str] = Field(
+    team_id: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("team_id", "teamId"),
     )
@@ -106,9 +112,17 @@ async def fix(
             branch=input.branch,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
-            hub_id=input.hub_id,
+            team_id=input.team_id,
             user_email=input.user_email,
             azure_organization=input.azure_organization,
+            scan_id=input.scan_id,
+            scan_type=input.scan_type,
+            project_id=input.project_id,
+            project_name=input.project_name,
+            severity=input.severity,
+            vulnerability_description=input.vulnerability_description,
+            context_type=input.context_type,
+            started_by=input.started_by,
         )
 
         match mode:
@@ -157,7 +171,7 @@ async def fix_bulk(
             branch=input.branch,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
-            hub_id=input.hub_id,
+            team_id=input.team_id,
             user_email=input.user_email,
         )
 

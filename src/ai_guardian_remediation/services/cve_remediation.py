@@ -28,6 +28,7 @@ import logging
 
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 from ai_guardian_remediation.audit import client as audit
 
 
@@ -56,17 +57,36 @@ class CVERemediationService:
         branch: str,
         vulnerability_id: str,
         remediation_id: Optional[str] = None,
-        hub_id: Optional[str] = None,
+        team_id: Optional[str] = None,
         user_email: Optional[str] = None,
         azure_organization: Optional[str] = None,
+        scan_id: Optional[str] = None,
+        scan_type: Optional[str] = None,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        severity: Optional[Severity] = None,
+        vulnerability_description: Optional[str] = None,
+        context_type: Optional[str] = None,
+        started_by: Optional[str] = None,
     ):
         # TODO: Change this for other SCMs
         self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
+        self.platform = platform
+        self.organization = organization
+        self.repository = repository
         self.cve_id = cve_id
         self.package = package
         self.vulnerability_id = vulnerability_id
         self.remediation_id = remediation_id
-        self.hub_id = hub_id
+        self.team_id = team_id
+        self.scan_id = scan_id
+        self.scan_type = scan_type
+        self.project_id = project_id
+        self.project_name = project_name
+        self.severity = severity
+        self.vulnerability_description = vulnerability_description
+        self.context_type = context_type
+        self.started_by = started_by
         self.email_manager = EmailManager(user_email, "CVE")
 
         # Change this
@@ -129,6 +149,7 @@ class CVERemediationService:
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
         agent_failed = False
         failure_reason = None
+        total_tokens = 0
 
         try:
             if message_type == "start_generate":
@@ -139,8 +160,38 @@ class CVERemediationService:
                     status=audit.EVENT_TRIGGERED,
                     message=f"CVE remediation requested in {self.git_remote_url} (branch: {self.branch})",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
+                )
+
+                vulnerability_details = {
+                    "cve_id": self.cve_id,
+                    "package": self.package,
+                    "platform": self.platform,
+                    "organization": self.organization,
+                    "repository": self.repository,
+                    "branch": self.branch,
+                }
+                await self.db_manager.save_vulnerability(
+                    vulnerability_id=self.vulnerability_id,
+                    scan_id=self.scan_id,
+                    rule_name=self.cve_id,
+                    rule_message=self.package,
+                    severity=self.severity,
+                    vulnerability_details=vulnerability_details,
+                    vulnerability_description=self.vulnerability_description,
+                    scan_type=self.scan_type,
+                    project_id=self.project_id,
+                    project_name=self.project_name,
+                )
+
+                self.remediation_id = await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.team_id,
+                    Status.STARTED,
+                    context_type=self.context_type,
+                    started_by=self.started_by,
                 )
 
                 yield streamer.emit(
@@ -159,7 +210,7 @@ class CVERemediationService:
                     status=audit.EVENT_STARTED,
                     message="Remediation processing started",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 
@@ -178,30 +229,21 @@ class CVERemediationService:
             async for data in self.agent.solutionize(
                 session_id, self.cve_id, self.package, message_type, user_message
             ):
-                if data.get("type") == "system":
-                    self.vulnerability_id = data["data"]["session_id"]
-                if message_type == "start_generate":
-                    await self.db_manager.save_remediation(
-                        self.remediation_id,
-                        self.vulnerability_id,
-                        self.hub_id,
-                        Status.STARTED,
-                        {"pr_link": "", "fix_branch": "", "conversation": None, "agent": "CVE"},
-                    )
-
                 yield streamer.emit(raw_data=data)
 
                 # Check if the agent reported an error in its output
                 # Detect a Claude Code failure (token/usage limit, etc.) purely
                 # for the audit trail. Nothing extra is shown in the UI here —
-                if isinstance(data, dict) and data.get("type") == "result" and data.get("is_error"):
-                    agent_failed = True
-                    failure_reason = (
-                        data.get("result")
-                        or data.get("subtype")
-                        or data.get("message")
-                        or "Remediation agent reported an error"
-                    )
+                if isinstance(data, dict) and data.get("type") == "result":
+                    total_tokens = data.get("total_tokens", 0) or 0
+                    if data.get("is_error"):
+                        agent_failed = True
+                        failure_reason = (
+                            data.get("result")
+                            or data.get("subtype")
+                            or data.get("message")
+                            or "Remediation agent reported an error"
+                        )
 
             if agent_failed:
                 # Audit only — no UI emit, no raise. Skip diff/save-as-generated
@@ -213,7 +255,7 @@ class CVERemediationService:
                     status=audit.EVENT_ERROR,
                     message=f"Remediation failed: {failure_reason}",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
             else:
@@ -225,7 +267,7 @@ class CVERemediationService:
                 await self.db_manager.save_remediation(
                     self.remediation_id,
                     self.vulnerability_id,
-                    self.hub_id,
+                    self.team_id,
                     Status.FIX_GENERATED if diff else Status.FIX_PENDING,
                 )
 
@@ -239,7 +281,7 @@ class CVERemediationService:
                 status=audit.EVENT_ERROR,
                 message=f"Remediation failed: {str(e)}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -250,9 +292,9 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 None,
-                {"conversation": streamer.all(), "agent": "CVE"},
+                {"conversation": streamer.all(), "agent_name": "CVE", "tokens_used": total_tokens},
             )
 
     async def apply_fix(self):
@@ -290,7 +332,7 @@ class CVERemediationService:
                 status=audit.EVENT_SUCCESS,
                 message="Remediation processing completed",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -300,7 +342,7 @@ class CVERemediationService:
                 status=audit.EVENT_SUCCESS,
                 message=f"Pull request created: {pr_link}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -309,7 +351,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 Status.PR_RAISED,
                 {"pr_link": pr_link, "fix_branch": fix_branch},
             )
@@ -335,7 +377,7 @@ class CVERemediationService:
                 status=audit.EVENT_ERROR,
                 message=f"Failed to create pull request: {str(e)}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
         finally:
@@ -346,7 +388,7 @@ class CVERemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 None,
                 {"conversation": streamer.all()},
             )
@@ -372,7 +414,7 @@ class CVEBulkRemediationService(CVERemediationService):
         branch: str,
         vulnerability_id: str,
         remediation_id: Optional[str] = None,
-        hub_id: Optional[str] = None,
+        team_id: Optional[str] = None,
         user_email: Optional[str] = None,
     ):
         self.cve_ids = cve_ids  # must be set before super().__init__ calls _get_cloned_path
@@ -386,7 +428,7 @@ class CVEBulkRemediationService(CVERemediationService):
             branch=branch,
             vulnerability_id=vulnerability_id,
             remediation_id=remediation_id,
-            hub_id=hub_id,
+            team_id=team_id,
             user_email=user_email,
         )
 
@@ -437,7 +479,7 @@ class CVEBulkRemediationService(CVERemediationService):
                 status=audit.EVENT_SUCCESS,
                 message="Remediation processing completed",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -446,7 +488,7 @@ class CVEBulkRemediationService(CVERemediationService):
                 status=audit.EVENT_SUCCESS,
                 message=f"Pull request created: {pr_link}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -455,7 +497,7 @@ class CVEBulkRemediationService(CVERemediationService):
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 Status.PR_RAISED,
                 {"pr_link": pr_link, "fix_branch": fix_branch},
             )
@@ -480,7 +522,7 @@ class CVEBulkRemediationService(CVERemediationService):
                 status=audit.EVENT_ERROR,
                 message=f"Failed to create pull request: {str(e)}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
         finally:
@@ -489,7 +531,7 @@ class CVEBulkRemediationService(CVERemediationService):
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 None,
                 {"conversation": streamer.all()},
             )

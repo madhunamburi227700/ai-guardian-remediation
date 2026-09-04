@@ -12,6 +12,7 @@ from ai_guardian_remediation.api import (
     bir_remediation,
     false_positive as false_positive_api,
     feedback,
+    history,
 )
 from ai_guardian_remediation.config import Settings
 
@@ -94,9 +95,16 @@ async def lifespan(app: FastAPI):
             logger.exception("Failed to ensure false-positive detection schema")
 
         try:
+            # Import the models so create_all() registers every table
+            # (remediations, vulnerabilities, scans, projects).
+            from ai_guardian_remediation.storage.db import (
+                remediation as _remediation_model,  # noqa: F401
+                vulnerabilities as _vuln_model,  # noqa: F401
+                scans as _scans_model,  # noqa: F401
+                projects as _projects_model,  # noqa: F401
+            )
+
             Base.metadata.create_all(bind=_db.engine)
-            from ai_guardian_remediation.storage.db.remediation import ensure_remediation_schema
-            ensure_remediation_schema(_db.engine)
         except Exception as exc:
             logging.warning(
                 "DB init failed (%s); continuing without DB persistence/caching", exc
@@ -130,6 +138,7 @@ app.include_router(cspm_remediation.router)
 app.include_router(bir_remediation.router)
 app.include_router(false_positive_api.router)
 app.include_router(feedback.router)
+app.include_router(history.router)
 
 
 @app.get("/healthz")

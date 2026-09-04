@@ -101,7 +101,7 @@ def emit_event(
 
     if not team_id:
         logging.warning(
-            "skipping audit event %s: no hub_id/team_id available", event_name
+            "skipping audit event %s: no team_id available", event_name
         )
         return
 

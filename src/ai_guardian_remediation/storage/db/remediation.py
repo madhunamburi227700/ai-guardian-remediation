@@ -5,7 +5,7 @@ import uuid
 import logging
 import enum
 
-from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text
+from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text, Integer, ForeignKey
 
 from ai_guardian_remediation.storage.db.db import Base
 from sqlalchemy.sql import func
@@ -24,7 +24,7 @@ class Remediation(Base):
     __tablename__ = "remediations"
 
     id = Column(String, primary_key=True)
-    vulnerability_id = Column(String)
+    vulnerability_id = Column(String, ForeignKey("vulnerabilities.id"), nullable=False)
     status = Column(Enum(Status), nullable=False)
     fix_commit_sha = Column(String)
     fix_branch = Column(String)
@@ -37,10 +37,13 @@ class Remediation(Base):
     )
     completed_at = Column(DateTime(timezone=True))
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
-    hub_id = Column(String)
-    user_liked = Column(Boolean, nullable=True)
-    user_feedback = Column(Text, nullable=True)
-    agent = Column(Text, nullable=True)
+    team_id = Column(String)
+    user_liked = Column(Boolean)
+    user_feedback = Column(Text)
+    agent_name = Column(Text)
+    tokens_used = Column(Integer, default=0)
+    context_type = Column(String)
+    started_by = Column(String)
 
 
 class SQLRemediation:
@@ -51,12 +54,16 @@ class SQLRemediation:
         self,
         id: str,
         vulnerability_id: str,
-        hub_id: str,
+        team_id: str,
+        context_type: str = None,
+        started_by: str = None,
     ) -> str:
         remediation = Remediation(
             id=id or str(uuid.uuid4()),
             vulnerability_id=vulnerability_id,
-            hub_id=hub_id,
+            team_id=team_id,
+            context_type=context_type,
+            started_by=started_by,
             status=Status.STARTED,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
@@ -97,6 +104,9 @@ class SQLRemediation:
                             key,
                             func.array_append(getattr(remediation, key), value),
                         )
+                elif key == "tokens_used":
+                    if hasattr(remediation, key):
+                        setattr(remediation, key, (getattr(remediation, key) or 0) + (value or 0))
                 else:
                     if hasattr(remediation, key):
                         setattr(remediation, key, value)
@@ -127,7 +137,10 @@ class SQLRemediation:
                 "updated_at": remediation.updated_at,
                 "completed_at": remediation.completed_at,
                 "is_active": remediation.is_active,
-                "hub_id": remediation.hub_id,
+                "team_id": remediation.team_id,
+                "agent_name": remediation.agent_name,
+                "context_type": remediation.context_type,
+                "started_by": remediation.started_by,
             }
         except Exception as e:
             logging.error(f"Failed to get remediation: {str(e)}")
@@ -138,6 +151,7 @@ class SQLRemediation:
             remediations = (
                 self.session.query(Remediation)
                 .filter_by(vulnerability_id=vulnerability_id)
+                .order_by(Remediation.created_at.desc())
                 .all()
             )
             if not remediations:
@@ -157,7 +171,10 @@ class SQLRemediation:
                     "updated_at": r.updated_at,
                     "completed_at": r.completed_at,
                     "is_active": r.is_active,
-                    "hub_id": r.hub_id,
+                    "team_id": r.team_id,
+                    "agent_name": r.agent_name,
+                    "context_type": r.context_type,
+                    "started_by": r.started_by,
                 }
                 for r in remediations
             ]
@@ -184,34 +201,3 @@ class SQLRemediation:
             self.session.rollback()
             logging.error(str(e))
             raise
-
-def ensure_remediation_schema(engine) -> None:
-    """Idempotently reconcile the existing ``remediations`` table with the model.
-
-    ``Base.metadata.create_all`` creates missing tables but never adds missing
-    columns to a table that already exists. Databases created before
-    ``tenant_user_id`` and the learning-loop feedback columns were introduced
-    therefore lack them. This adds any that are absent and is a no-op once they
-    all exist.
-    """
-    from sqlalchemy import inspect, text
-
-    insp = inspect(engine)
-    if "remediations" not in insp.get_table_names():
-        return  # fresh DB — create_all() already built it with all columns
-    existing = {c["name"] for c in insp.get_columns("remediations")}
-    wanted = {
-        "user_liked": "BOOLEAN",
-        "user_feedback": "TEXT",
-        "agent": "TEXT",
-    }
-    missing = {name: coltype for name, coltype in wanted.items() if name not in existing}
-    if not missing:
-        return
-    try:
-        with engine.begin() as conn:
-            for name, coltype in missing.items():
-                logging.info("Migrating remediations table: adding %s column", name)
-                conn.execute(text(f"ALTER TABLE remediations ADD COLUMN {name} {coltype}"))
-    except Exception as exc:
-        logging.error("Failed to reconcile remediations schema: %s", exc)

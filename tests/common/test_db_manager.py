@@ -2,6 +2,7 @@
 import pytest
 from ai_guardian_remediation.common.db_manager import DatabaseManager, NoOpDatabaseManager
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 
 
 # ── NoOpDatabaseManager ───────────────────────────────────────────────────────
@@ -46,7 +47,25 @@ class TestDatabaseManagerSaveRemediation:
 
         await mgr.save_remediation("rem-1", "vuln-1", "hub-1", Status.STARTED)
 
-        sql_rem.create_remediation.assert_called_once_with(id="rem-1", vulnerability_id="vuln-1", hub_id="hub-1")
+        sql_rem.create_remediation.assert_called_once_with(
+            id="rem-1", vulnerability_id="vuln-1", team_id="hub-1",
+            context_type=None, started_by=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_context_type_and_started_by_passed_through_on_create(self, db_manager):
+        mgr, sql_rem = db_manager
+        sql_rem.get_remediation_by_id.return_value = {"id": "rem-1"}
+
+        await mgr.save_remediation(
+            "rem-1", "vuln-1", "team-1", Status.STARTED,
+            context_type="cloud", started_by="alice@example.com",
+        )
+
+        sql_rem.create_remediation.assert_called_once_with(
+            id="rem-1", vulnerability_id="vuln-1", team_id="team-1",
+            context_type="cloud", started_by="alice@example.com",
+        )
 
     @pytest.mark.asyncio
     async def test_updates_remediation_on_non_started_with_id(self, db_manager):
@@ -73,7 +92,10 @@ class TestDatabaseManagerSaveRemediation:
 
         await mgr.save_remediation(None, "vuln-1", "hub-1", Status.STARTED)
 
-        sql_rem.create_remediation.assert_called_once_with(id=None, vulnerability_id="vuln-1", hub_id="hub-1")
+        sql_rem.create_remediation.assert_called_once_with(
+            id=None, vulnerability_id="vuln-1", team_id="hub-1",
+            context_type=None, started_by=None,
+        )
 
     @pytest.mark.asyncio
     async def test_updates_via_vulnerability_id_when_existing_found(self, db_manager):
@@ -119,3 +141,71 @@ class TestDatabaseManagerSaveRemediation:
         assert update_data["pr_link"] == "https://github.com/org/repo/pull/1"
         assert update_data["fix_branch"] == "fix/rule-10"
         assert update_data["status"] == Status.PR_RAISED
+
+
+class TestDatabaseManagerSaveVulnerability:
+    @pytest.fixture
+    def db_manager(self, mocker):
+        session = mocker.MagicMock()
+        mgr = DatabaseManager(session)
+        mgr.vulnerability = mocker.MagicMock()
+        mgr.scan = mocker.MagicMock()
+        mgr.project = mocker.MagicMock()
+        return mgr
+
+    @pytest.mark.asyncio
+    async def test_fans_out_to_project_scan_and_vulnerability(self, db_manager):
+        await db_manager.save_vulnerability(
+            vulnerability_id="vuln-1",
+            scan_id="scan-1",
+            rule_name="B105",
+            rule_message="hardcoded password",
+            severity=Severity.HIGH,
+            vulnerability_details={"file_path": "app.py"},
+            scan_type="sast",
+            project_id="proj-1",
+            project_name="payments",
+        )
+
+        db_manager.project.create_project.assert_called_once_with(
+            project_id="proj-1", project_name="payments"
+        )
+        db_manager.scan.create_scan.assert_called_once_with(
+            scan_id="scan-1", project_id="proj-1"
+        )
+        db_manager.vulnerability.create_vulnerability.assert_called_once_with(
+            id="vuln-1",
+            scan_id="scan-1",
+            rule_name="B105",
+            rule_message="hardcoded password",
+            severity=Severity.HIGH,
+            vulnerability_details={"file_path": "app.py"},
+            vulnerability_description=None,
+            type="sast",
+        )
+
+    @pytest.mark.asyncio
+    async def test_vulnerability_description_passed_through(self, db_manager):
+        await db_manager.save_vulnerability(
+            vulnerability_id="vuln-1",
+            rule_name="B105",
+            vulnerability_description="hardcoded credentials in source",
+        )
+
+        _, kwargs = db_manager.vulnerability.create_vulnerability.call_args
+        assert kwargs["vulnerability_description"] == "hardcoded credentials in source"
+
+    @pytest.mark.asyncio
+    async def test_skips_parents_when_ids_absent(self, db_manager):
+        await db_manager.save_vulnerability(vulnerability_id="vuln-1", rule_name="CVE-1")
+
+        db_manager.project.create_project.assert_not_called()
+        db_manager.scan.create_scan.assert_not_called()
+        db_manager.vulnerability.create_vulnerability.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_no_op_without_vulnerability_id(self, db_manager):
+        await db_manager.save_vulnerability(vulnerability_id=None, scan_id="scan-1")
+
+        db_manager.scan.create_scan.assert_not_called()
+        db_manager.vulnerability.create_vulnerability.assert_not_called()

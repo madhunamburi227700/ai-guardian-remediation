@@ -14,6 +14,7 @@ import uuid
 
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 from ai_guardian_remediation.audit import client as audit
 
 logger = logging.getLogger(__name__)
@@ -33,8 +34,16 @@ class BIRRemediationService:
         docker_instruction: Optional[str] = None,
         line_number: Optional[int] = None,
         remediation_id: str = None,
-        hub_id: str = None,
+        team_id: str = None,
         user_email: Optional[str] = None,
+        scan_id: Optional[str] = None,
+        scan_type: Optional[str] = None,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        severity: Optional[Severity] = None,
+        vulnerability_description: Optional[str] = None,
+        context_type: Optional[str] = None,
+        started_by: Optional[str] = None,
     ):
         self.dockerfile = dockerfile
         self.vulnerability = {
@@ -49,7 +58,15 @@ class BIRRemediationService:
         }
         self.vulnerability_id = vulnerability_id
         self.remediation_id = remediation_id
-        self.hub_id = hub_id
+        self.team_id = team_id
+        self.scan_id = scan_id
+        self.scan_type = scan_type
+        self.project_id = project_id
+        self.project_name = project_name
+        self.severity = severity
+        self.vulnerability_description = vulnerability_description
+        self.context_type = context_type
+        self.started_by = started_by
 
         self.db_manager = (
             DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
@@ -75,6 +92,7 @@ class BIRRemediationService:
         succeeded = False
         agent_failed = False
         failure_reason = None
+        total_tokens = 0
 
         try:
             if message_type == "start_generate":
@@ -85,16 +103,40 @@ class BIRRemediationService:
                     status=audit.EVENT_TRIGGERED,
                     message=f"BIR remediation requested for component {self.vulnerability['component']} ({self.vulnerability['version']})",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 
-                await self.db_manager.save_remediation(
+                vulnerability_details = {
+                    "component": self.vulnerability["component"],
+                    "version": self.vulnerability["version"],
+                    "purl": self.vulnerability["purl"],
+                    "category": self.vulnerability["category"],
+                    "in_dockerfile": self.vulnerability["in_dockerfile"],
+                    "line_number": self.vulnerability["line_number"],
+                    "docker_instruction": self.vulnerability["docker_instruction"],
+                    "vulnerabilities": self.vulnerability["vulnerabilities"],
+                }
+                await self.db_manager.save_vulnerability(
+                    vulnerability_id=self.vulnerability_id,
+                    scan_id=self.scan_id,
+                    rule_name=self.vulnerability["purl"],
+                    rule_message=self.vulnerability["component"],
+                    severity=self.severity,
+                    vulnerability_details=vulnerability_details,
+                    vulnerability_description=self.vulnerability_description,
+                    scan_type=self.scan_type,
+                    project_id=self.project_id,
+                    project_name=self.project_name,
+                )
+
+                self.remediation_id = await self.db_manager.save_remediation(
                     self.remediation_id,
                     self.vulnerability_id,
-                    self.hub_id,
+                    self.team_id,
                     Status.STARTED,
-                    {"pr_link": "", "fix_branch": "", "conversation": None},
+                    context_type=self.context_type,
+                    started_by=self.started_by,
                 )
 
                 # Audit event for Remediation Started
@@ -103,7 +145,7 @@ class BIRRemediationService:
                     status=audit.EVENT_STARTED,
                     message="BIR remediation processing started",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 
@@ -113,30 +155,21 @@ class BIRRemediationService:
             async for data in self.agent.solutionize(
                 session_id, self.dockerfile, self.vulnerability, message_type, user_message
             ):
-                if data.get("type") == "system":
-                    self.vulnerability_id = data["data"]["session_id"]
-                if message_type == "start_generate":
-                    await self.db_manager.save_remediation(
-                        self.remediation_id,
-                        self.vulnerability_id,
-                        self.hub_id,
-                        Status.STARTED,
-                        {"pr_link": "", "fix_branch": "", "conversation": None, "agent": "BIR"},
-                    )
-
                 yield streamer.emit(raw_data=data)
 
                 # Check if the agent reported an error in its output
                 # Detect a Claude Code failure (token/usage limit, etc.) purely
                 # for the audit trail. Nothing extra is shown in the UI here —
-                if isinstance(data, dict) and data.get("type") == "result" and data.get("is_error"):
-                    agent_failed = True
-                    failure_reason = (
-                        data.get("result")
-                        or data.get("subtype")
-                        or data.get("message")
-                        or "Remediation agent reported an error"
-                    )
+                if isinstance(data, dict) and data.get("type") == "result":
+                    total_tokens = data.get("total_tokens", 0) or 0
+                    if data.get("is_error"):
+                        agent_failed = True
+                        failure_reason = (
+                            data.get("result")
+                            or data.get("subtype")
+                            or data.get("message")
+                            or "Remediation agent reported an error"
+                        )
 
             if agent_failed:
                 # Audit only — no UI emit, no raise. Skip diff/save-as-generated
@@ -149,7 +182,7 @@ class BIRRemediationService:
                     status=audit.EVENT_ERROR,
                     message=f"BIR remediation failed: {failure_reason}",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
             else:
@@ -165,7 +198,7 @@ class BIRRemediationService:
                 status=audit.EVENT_ERROR,
                 message=f"BIR remediation failed: {str(e)}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -180,14 +213,14 @@ class BIRRemediationService:
                     status=audit.EVENT_SUCCESS,
                     message="BIR remediation processing completed",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 None,
-                {"conversation": streamer.all(), "agent": "BIR"},
+                {"conversation": streamer.all(), "agent_name": "BIR", "tokens_used": total_tokens},
             )

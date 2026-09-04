@@ -8,7 +8,8 @@ from pydantic import BaseModel, field_validator
 
 from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.services.cspm_remediation import CSPMRemediationService
-from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
+from pydantic import BaseModel, field_validator, ConfigDict
 
 logger = logging.getLogger(__name__)
 
@@ -16,14 +17,18 @@ router = APIRouter(prefix="/cspm-remediation", tags=["cspm-remediation"])
 
 
 class CSPMRemediationRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
-    hub_id: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("team_id", "teamId"),
-    )
-    vulnerability_id: Optional[str] = None
+    team_id: str
+    vulnerability_id: str
     session_id: Optional[str] = None
+    scan_id: str
+    scan_type: Optional[str] = None
+    project_id: str
+    project_name: str
+    severity: Optional[Severity] = None
+    vulnerability_description: Optional[str] = None
+    context_type: Optional[str] = None
+    started_by: Optional[str] = None
     token: Optional[str] = None
     platform: Optional[str] = None
     organization: Optional[str] = None
@@ -60,10 +65,10 @@ async def cspm_remediation(
     if not settings.CSPM_ENABLED:
         raise HTTPException(status_code=403, detail="CSPM remediation is disabled")
     logger.info(
-        "CSPM remediation request: id=%s hub_id=%s vuln_id=%s artifact_sha=%s "
+        "CSPM remediation request: id=%s team_id=%s vuln_id=%s artifact_sha=%s "
         "commit_sha=%s item_id=%s sess_id=%s",
         input.id,
-        input.hub_id,
+        input.team_id,
         input.vulnerability_id,
         input.artifact_sha,
         input.commit_sha,
@@ -84,7 +89,7 @@ async def cspm_remediation(
             git_token=input.token,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
-            hub_id=input.hub_id,
+            team_id=input.team_id,
             user_email=input.user_email,
             artifact_sha=input.artifact_sha,
             commit_sha=input.commit_sha,
@@ -94,6 +99,14 @@ async def cspm_remediation(
             affected_resource=input.affected_resource,
             details=input.details,
             context=context,
+            scan_id=input.scan_id,
+            scan_type=input.scan_type,
+            project_id=input.project_id,
+            project_name=input.project_name,
+            severity=input.severity,
+            vulnerability_description=input.vulnerability_description,
+            context_type=input.context_type,
+            started_by=input.started_by,
         )
         return StreamingResponse(
             service.generate_fix(

@@ -26,6 +26,10 @@ VALID_PAYLOAD = {
     "session_id": None,
     "id": None,
     "vulnerability_id": "vuln-001",
+    "team_id": "team-001",
+    "scan_id": "scan-001",
+    "project_id": "project-001",
+    "project_name": "myproject",
 }
 
 
@@ -87,5 +91,7 @@ class TestSASTFixRequest:
             token="tok", platform="github", organization="org", repository="repo",
             branch="main", rule="r", rule_message="msg", file_path="f.py",
             line_no=1, message_type="start_generate", session_id=session_id,
+            vulnerability_id="vuln-1", team_id="team-1",
+            scan_id="scan-1", project_id="project-1", project_name="myproject",
         )
         assert req.session_id == expected

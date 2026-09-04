@@ -10,17 +10,24 @@ from ai_guardian_remediation.services.bir_remediation import (
 from pydantic import BaseModel, field_validator
 from enum import Enum
 import logging
-from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
+from pydantic import BaseModel, field_validator, ConfigDict
+
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
+
 
 class FixRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
-    vulnerability_id: Optional[str] = None
-    hub_id: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("team_id", "teamId"),
-    )
+    vulnerability_id: str
+    team_id: str
     session_id: Optional[str] = None
+    scan_id: str
+    scan_type: Optional[str] = None
+    project_id: str
+    project_name: str
+    severity: Optional[Severity] = None
+    vulnerability_description: Optional[str] = None
+    context_type: Optional[str] = None
+    started_by: Optional[str] = None
     dockerfile: str
     component: str
     version: str
@@ -71,8 +78,16 @@ async def fix(
             vulnerabilities=input.vulnerabilities,
             vulnerability_id=input.vulnerability_id,
             remediation_id=input.id,
-            hub_id=input.hub_id,
+            team_id=input.team_id,
             user_email=input.user_email,
+            scan_id=input.scan_id,
+            scan_type=input.scan_type,
+            project_id=input.project_id,
+            project_name=input.project_name,
+            severity=input.severity,
+            vulnerability_description=input.vulnerability_description,
+            context_type=input.context_type,
+            started_by=input.started_by,
         )
 
         match mode:

@@ -29,6 +29,7 @@ from ai_guardian_remediation.common.db_manager import (
 )
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class CSPMRemediationService:
         artifact_sha: str,
         commit_sha: str,
         remediation_id: str = None,
-        hub_id: Optional[str] = None,
+        team_id: Optional[str] = None,
         user_email: Optional[str] = None,
         item_id: Optional[str] = None,
         cloud_provider: Optional[str] = None,
@@ -58,14 +59,33 @@ class CSPMRemediationService:
         details: Optional[str] = None,
         context: Optional[str] = None,
         azure_organization: Optional[str] = None,
+        scan_id: Optional[str] = None,
+        scan_type: Optional[str] = None,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        severity: Optional[Severity] = None,
+        vulnerability_description: Optional[str] = None,
+        context_type: Optional[str] = None,
+        started_by: Optional[str] = None,
     ):
         self.rule = rule
         self.rule_message = rule_message
         self.line_no = line_no
         self.file_path = file_path
         self.remediation_id = remediation_id
-        self.hub_id = hub_id
+        self.team_id = team_id
         self.vulnerability_id = vulnerability_id
+        self.platform = platform
+        self.organization = organization
+        self.repository = repository
+        self.scan_id = scan_id
+        self.scan_type = scan_type
+        self.project_id = project_id
+        self.project_name = project_name
+        self.severity = severity
+        self.vulnerability_description = vulnerability_description
+        self.context_type = context_type
+        self.started_by = started_by
         self.artifact_sha = artifact_sha or ""
         self.commit_sha = commit_sha or ""
         self.resource_id = item_id or ""
@@ -188,6 +208,7 @@ class CSPMRemediationService:
         succeeded = False
         agent_failed = False
         failure_reason = None
+        total_tokens = 0
 
         try:
             # ── Fetch infrastructure context ──────────────────────────────────
@@ -203,8 +224,47 @@ class CSPMRemediationService:
                     message=f"CSPM remediation requested for rule {self.rule}"
                     + (f" in {self.git_remote_url} (branch: {self.branch})" if self.context != "cloud" else f" on resource {self.resource_id}"),
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
+                )
+
+                vulnerability_details = {
+                    "rule": self.rule,
+                    "rule_message": self.rule_message,
+                    "file_path": self.file_path,
+                    "line_no": self.line_no,
+                    "artifact_sha": self.artifact_sha,
+                    "commit_sha": self.commit_sha,
+                    "item_id": self.resource_id,
+                    "cloud_provider": self.cloud_provider,
+                    "cloud_name": self.cloud_name,
+                    "affected_resource": self.affected_resource,
+                    "details": self.details,
+                    "platform": self.platform,
+                    "organization": self.organization,
+                    "repository": self.repository,
+                    "branch": self.branch,
+                }
+                await self.db_manager.save_vulnerability(
+                    vulnerability_id=self.vulnerability_id,
+                    scan_id=self.scan_id,
+                    rule_name=self.rule,
+                    rule_message=self.rule_message,
+                    severity=self.severity,
+                    vulnerability_details=vulnerability_details,
+                    vulnerability_description=self.vulnerability_description,
+                    scan_type=self.scan_type,
+                    project_id=self.project_id,
+                    project_name=self.project_name,
+                )
+
+                self.remediation_id = await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.team_id,
+                    Status.STARTED,
+                    context_type=self.context_type,
+                    started_by=self.started_by,
                 )
 
                 # ── Code flow: clone repo ─────────────────────────────────────────
@@ -225,7 +285,7 @@ class CSPMRemediationService:
                     status=audit.EVENT_STARTED,
                     message="CSPM remediation processing started",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 
@@ -288,28 +348,19 @@ class CSPMRemediationService:
                 if data.get("type") == "content":
                     logger.info(f"[CSPM Agent]\n{data.get('content', '')}")
 
-                if data.get("type") == "system":
-                    self.vulnerability_id = data["data"]["session_id"]
-                if message_type == "start_generate":
-                    await self.db_manager.save_remediation(
-                        self.remediation_id,
-                        self.vulnerability_id,
-                        self.hub_id,
-                        Status.STARTED,
-                        {"conversation": None, "agent": "CSPM"},
-                    )
-
                 # Detect agent-level failures (e.g. usage-limit hit) that the SDK reports
                 # via a result message instead of raising an exception, so they get
                 # logged to the audit trail even though the stream technically "succeeds".
-                if data.get("type") == "result" and data.get("is_error"):
-                    agent_failed = True
-                    failure_reason = (
-                        data.get("result")
-                        or data.get("subtype")
-                        or data.get("message")
-                        or "Remediation agent reported an error"
-                    )
+                if data.get("type") == "result":
+                    total_tokens = data.get("total_tokens", 0) or 0
+                    if data.get("is_error"):
+                        agent_failed = True
+                        failure_reason = (
+                            data.get("result")
+                            or data.get("subtype")
+                            or data.get("message")
+                            or "Remediation agent reported an error"
+                        )
 
             # it's what routes execution into, the except block below so REMEDIATION_FAILED_EVENT fires instead of REMEDIATION_COMPLETED_EVENT
             if agent_failed:
@@ -325,7 +376,7 @@ class CSPMRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 Status.FIX_GENERATED,
             )
 
@@ -343,7 +394,7 @@ class CSPMRemediationService:
                 status=audit.EVENT_ERROR,
                 message=f"CSPM remediation failed: {str(e)}",
                 track_id=track_id,
-                team_id=self.hub_id,
+                team_id=self.team_id,
                 details=self._audit_details(),
             )
 
@@ -352,9 +403,9 @@ class CSPMRemediationService:
             await self.db_manager.save_remediation(
                 self.remediation_id,
                 self.vulnerability_id,
-                self.hub_id,
+                self.team_id,
                 None,
-                {"conversation": streamer.all(), "agent": "CSPM"},
+                {"conversation": streamer.all(), "agent_name": "CSPM", "tokens_used": total_tokens},
             )
 
             # Audit event for Remediation completed
@@ -364,7 +415,7 @@ class CSPMRemediationService:
                     status=audit.EVENT_SUCCESS,
                     message="CSPM remediation processing completed",
                     track_id=track_id,
-                    team_id=self.hub_id,
+                    team_id=self.team_id,
                     details=self._audit_details(),
                 )
 

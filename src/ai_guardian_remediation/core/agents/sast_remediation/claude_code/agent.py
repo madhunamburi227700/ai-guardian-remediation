@@ -117,6 +117,13 @@ class ClaudeCodeSASTAgent(SASTRemediationAgent):
                 }
 
             elif isinstance(message, ResultMessage):
+                usage = message.usage or {}
+                total_tokens = (
+                    usage.get("input_tokens", 0)
+                    + usage.get("output_tokens", 0)
+                    + usage.get("cache_creation_input_tokens", 0)
+                    + usage.get("cache_read_input_tokens", 0)
+                )
                 yield {
                     "type": "result",
                     "cost_usd": message.total_cost_usd,
@@ -124,6 +131,7 @@ class ClaudeCodeSASTAgent(SASTRemediationAgent):
                     "num_turns": message.num_turns,
                     "session_id": message.session_id,
                     "is_error": message.is_error,
+                    "total_tokens": total_tokens,
                 }
 
         logging.info(

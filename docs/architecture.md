@@ -174,7 +174,21 @@ Status progression:
 STARTED → FIX_PENDING | FIX_GENERATED → PR_RAISED → COMPLETED
 ```
 
-Key fields: `id`, `vulnerability_id`, `hub_id`, `status`, `fix_commit_sha`, `fix_branch`, `pr_link`, `conversation` (array of SSE JSON strings), timestamps, `is_active`.
+Key fields: `id`, `vulnerability_id`, `team_id`, `org_id`, `status`, `fix_commit_sha`, `fix_branch`, `pr_link`, `conversation` (array of SSE JSON strings), `agent_name`, `tokens_used`, timestamps, `is_active`.
+
+### Findings — tables `vulnerabilities`, `scans`, `projects`
+
+A remediation's finding is normalised across three tables, populated together by `DatabaseManager.save_vulnerability` (parents first, so the foreign keys resolve):
+
+- `projects` — `project_id` (PK), `project_name`
+- `scans` — `scan_id` (PK), `project_id` → `projects.project_id`
+- `vulnerabilities` — `id` (= `vulnerability_id`, PK), `scan_id` → `scans.scan_id`, `rule_name` (rule / cve_id / purl), `rule_message` (rule_message / package / component), `severity`, `vulnerability_details` (JSON — per-domain finding data plus `platform` / `organization` / `repository` / `branch` where the domain has a repo), `vulnerability_description` (human-readable finding description), `type` (= `scan_type`), `created_at`
+
+`remediations` additionally carries `context_type` and `started_by`, both supplied on the fix request and set when the remediation row is created.
+
+The `remediations.vulnerability_id` foreign key points at `vulnerabilities.id`, so `/history` joins remediations → vulnerabilities → scans → projects, matching on both `team_id` **and** `org_id`, and returns `project_id`, `project_name`, `scan_id`, `scan_type`, `rule_name`, `rule_message`, `vulnerability_description`, `status`, `severity`, `conversation`, `vulnerability_id`, `context_type`, `started_by`.
+
+`ensure_vulnerabilities_schema` adds the `rule_name` / `rule_message` / `vulnerability_description` / `type` columns to pre-existing databases at startup; `ensure_remediation_schema` likewise adds `context_type` / `started_by`; `scans` and `projects` are created by `create_all`.
 
 ### False-positive analysis — `fp_analysis`
 

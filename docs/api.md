@@ -68,7 +68,15 @@ Agent payloads may also be passed through as raw JSON via `EventStreamer.emit(ra
 | `user_email` | string | no | Approval email recipient |
 | `id` | string | no | Remediation id |
 | `vulnerability_id` | string | no | Finding id |
-| `hub_id` | string | no | Hub correlation id |
+| `team_id` | string | no | Team correlation id |
+| `org_id` | string | no | Org correlation id |
+| `scan_id` | string | no | Scan id |
+| `scan_type` | string | no | Scan type |
+| `project_id` | string | no | Project id |
+| `project_name` | string | no | Project name |
+| `vulnerability_description` | string | no | Human-readable finding description (stored on `vulnerabilities`) |
+| `context_type` | string | no | Caller-supplied context tag (stored on `remediations`) |
+| `started_by` | string | no | Identity that initiated the remediation (stored on `remediations`) |
 
 **Example — generate**
 
@@ -216,7 +224,7 @@ PR branch/commit are keyed off `cve_ids[0]`; PR title is `fix: cve-remediation-<
 | `rule`, `rule_message`, `file_path` | string | yes |
 | `line_no` | int | yes |
 | `message_type` | `start_generate` \| `start_apply` \| `followup` | yes |
-| `id`, `vulnerability_id`, `hub_id`, `session_id`, `user_message`, `user_email` | optional | |
+| `id`, `vulnerability_id`, `team_id`, `org_id`, `scan_id`, `scan_type`, `project_id`, `project_name`, `vulnerability_description`, `context_type`, `started_by`, `session_id`, `user_message`, `user_email` | optional | |
 
 **Example — generate**
 
@@ -264,7 +272,7 @@ Apply uses the same body with `mode=apply` (service method: `process_approval`).
 | `artifact_sha`, `commit_sha` | Networkmap / deployment linkage |
 | `item_id`, `cloud_provider`, `cloud_name`, `affected_resource`, `details` | Cloud / blast-radius |
 | `message_type` | default `start_generate` |
-| `session_id`, `user_message`, `id`, `hub_id`, `vulnerability_id`, `user_email` | Session & tracking |
+| `session_id`, `user_message`, `id`, `team_id`, `org_id`, `scan_id`, `scan_type`, `project_id`, `project_name`, `vulnerability_id`, `vulnerability_description`, `context_type`, `started_by`, `user_email` | Session & tracking |
 
 **Example**
 
@@ -307,7 +315,7 @@ curl -N -X POST 'http://localhost:8588/cspm-remediation/v1/fix?context=code' \
 | `message_type` | string | yes | `start_generate` \| `start_apply` \| `followup` |
 | `in_dockerfile` | bool | no | default `true` |
 | `line_number`, `docker_instruction` | optional | | Location hints |
-| `id`, `vulnerability_id`, `hub_id`, `session_id`, `user_message`, `user_email` | optional | |
+| `id`, `vulnerability_id`, `team_id`, `org_id`, `scan_id`, `scan_type`, `project_id`, `project_name`, `vulnerability_description`, `context_type`, `started_by`, `session_id`, `user_message`, `user_email` | optional | |
 
 No git/PR apply path.
 
