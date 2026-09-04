@@ -2,7 +2,6 @@
 import pytest
 from ai_guardian_remediation.common.db_manager import DatabaseManager, NoOpDatabaseManager
 from ai_guardian_remediation.storage.db.remediation import Status
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 
 
 # ── NoOpDatabaseManager ───────────────────────────────────────────────────────
@@ -36,6 +35,10 @@ def db_manager(mocker, mock_sql_remediation):
     session = mocker.MagicMock()
     mgr = DatabaseManager(session)
     mgr.remediation = mock_sql_remediation
+    mgr.vulnerability = mocker.MagicMock()
+    # By default resolve a finding id to itself so create/lookup assertions can
+    # stay written in terms of the value the caller passed in.
+    mgr.vulnerability.get_latest_id.side_effect = lambda vulnerability_id: vulnerability_id
     return mgr, mock_sql_remediation
 
 
@@ -142,6 +145,31 @@ class TestDatabaseManagerSaveRemediation:
         assert update_data["fix_branch"] == "fix/rule-10"
         assert update_data["status"] == Status.PR_RAISED
 
+    @pytest.mark.asyncio
+    async def test_started_resolves_finding_id_to_vulnerabilities_row_id(self, db_manager):
+        mgr, sql_rem = db_manager
+        mgr.vulnerability.get_latest_id.side_effect = None
+        mgr.vulnerability.get_latest_id.return_value = "vrow-42"
+
+        await mgr.save_remediation("rem-1", "finding-1", "team-1", Status.STARTED)
+
+        mgr.vulnerability.get_latest_id.assert_called_once_with("finding-1")
+        sql_rem.create_remediation.assert_called_once_with(
+            id="rem-1", vulnerability_id="vrow-42", team_id="team-1",
+            context_type=None, started_by=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_started_skipped_when_no_vulnerabilities_row(self, db_manager):
+        mgr, sql_rem = db_manager
+        mgr.vulnerability.get_latest_id.side_effect = None
+        mgr.vulnerability.get_latest_id.return_value = None
+
+        result = await mgr.save_remediation("rem-1", "finding-1", "team-1", Status.STARTED)
+
+        assert result == "rem-1"
+        sql_rem.create_remediation.assert_not_called()
+
 
 class TestDatabaseManagerSaveVulnerability:
     @pytest.fixture
@@ -160,7 +188,7 @@ class TestDatabaseManagerSaveVulnerability:
             scan_id="scan-1",
             rule_name="B105",
             rule_message="hardcoded password",
-            severity=Severity.HIGH,
+            severity="HIGH",
             vulnerability_details={"file_path": "app.py"},
             scan_type="sast",
             project_id="proj-1",
@@ -174,11 +202,11 @@ class TestDatabaseManagerSaveVulnerability:
             scan_id="scan-1", project_id="proj-1"
         )
         db_manager.vulnerability.create_vulnerability.assert_called_once_with(
-            id="vuln-1",
+            vulnerability_id="vuln-1",
             scan_id="scan-1",
             rule_name="B105",
             rule_message="hardcoded password",
-            severity=Severity.HIGH,
+            severity="HIGH",
             vulnerability_details={"file_path": "app.py"},
             vulnerability_description=None,
             type="sast",

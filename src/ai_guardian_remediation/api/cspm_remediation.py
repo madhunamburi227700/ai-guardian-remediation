@@ -8,7 +8,6 @@ from pydantic import BaseModel, field_validator
 
 from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.services.cspm_remediation import CSPMRemediationService
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 from pydantic import BaseModel, field_validator, ConfigDict
 
 logger = logging.getLogger(__name__)
@@ -25,7 +24,7 @@ class CSPMRemediationRequest(BaseModel):
     scan_type: Optional[str] = None
     project_id: str
     project_name: str
-    severity: Optional[Severity] = None
+    severity: Optional[str] = None
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None

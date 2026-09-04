@@ -174,7 +174,9 @@ Status progression:
 STARTED → FIX_PENDING | FIX_GENERATED → PR_RAISED → COMPLETED
 ```
 
-Key fields: `id`, `vulnerability_id`, `team_id`, `org_id`, `status`, `fix_commit_sha`, `fix_branch`, `pr_link`, `conversation` (array of SSE JSON strings), `agent_name`, `tokens_used`, timestamps, `is_active`.
+Key fields: `id`, `vulnerability_id`, `team_id`, `org_id`, `status`, `fix_commit_sha`, `fix_branch`, `pr_link`, `session_id` (the Claude Agent SDK session id for the fix conversation, captured off the `result` message once the agent stream completes), `conversation` (array of SSE JSON strings), `agent_name`, `tokens_used`, timestamps, `is_active`.
+
+`POST /feedback/v1/remediation` takes a `remediation_id` field that, despite the name, is actually this `session_id` (it's the id the caller was given for the fix conversation) — `SQLRemediation.update_feedback` looks the row up by `session_id`, not the `id` primary key.
 
 ### Findings — tables `vulnerabilities`, `scans`, `projects`
 
@@ -182,13 +184,13 @@ A remediation's finding is normalised across three tables, populated together by
 
 - `projects` — `project_id` (PK), `project_name`
 - `scans` — `scan_id` (PK), `project_id` → `projects.project_id`
-- `vulnerabilities` — `id` (= `vulnerability_id`, PK), `scan_id` → `scans.scan_id`, `rule_name` (rule / cve_id / purl), `rule_message` (rule_message / package / component), `severity`, `vulnerability_details` (JSON — per-domain finding data plus `platform` / `organization` / `repository` / `branch` where the domain has a repo), `vulnerability_description` (human-readable finding description), `type` (= `scan_type`), `created_at`
+- `vulnerabilities` — `id` (surrogate UUID PK), `vulnerability_id` (the finding id from the request; **not unique** — a fresh row is written per remediation attempt), `scan_id` → `scans.scan_id`, `rule_name` (rule / cve_id / purl), `rule_message` (rule_message / package / component), `severity`, `vulnerability_details` (JSON — per-domain finding data plus `platform` / `organization` / `repository` / `branch` where the domain has a repo), `vulnerability_description` (human-readable finding description), `type` (= `scan_type`), `created_at`
 
-`remediations` additionally carries `context_type` and `started_by`, both supplied on the fix request and set when the remediation row is created.
+`remediations.vulnerability_id` is a foreign key into `vulnerabilities.id` (the surrogate PK) and holds the generated id of the `vulnerabilities` row written immediately before it. `save_remediation` resolves the request's finding id to that surrogate via `SQLVulnerabilities.get_latest_id` (most recent row for the finding id); lookups that start from a finding id (`get_remediations_by_vulnerability_id`) join back through `vulnerabilities`. `remediations` also carries `context_type` and `started_by`, both supplied on the fix request and set when the remediation row is created.
 
-The `remediations.vulnerability_id` foreign key points at `vulnerabilities.id`, so `/history` joins remediations → vulnerabilities → scans → projects, matching on both `team_id` **and** `org_id`, and returns `project_id`, `project_name`, `scan_id`, `scan_type`, `rule_name`, `rule_message`, `vulnerability_description`, `status`, `severity`, `conversation`, `vulnerability_id`, `context_type`, `started_by`.
+`/history` joins remediations → vulnerabilities (`Remediation.vulnerability_id == Vulnerabilities.id`) → scans → projects, filtering on `remediations.team_id`, and returns `project_name`, `project_id` (from `projects`, falling back to `scans.project_id`), `vulnerability_id` (the finding id), `scan_type`, `rule_name`, `rule_message`, `vulnerability_description`, `status`, `severity`, `conversation`, `context_type`, `started_by`, `start_time`, `pr_link` (from `remediations`), and `platform` / `organization` / `repository` / `branch` (pulled from `vulnerabilities.vulnerability_details` JSON when present).
 
-`ensure_vulnerabilities_schema` adds the `rule_name` / `rule_message` / `vulnerability_description` / `type` columns to pre-existing databases at startup; `ensure_remediation_schema` likewise adds `context_type` / `started_by`; `scans` and `projects` are created by `create_all`.
+At startup `main.py` runs `ensure_projects_schema` → `ensure_scans_schema` → `ensure_vulnerabilities_schema` → `ensure_remediation_schema` (foreign-key order), then `create_all` as a final safety net. Each `ensure_*_schema` delegates to `db.ensure_table_schema(engine, table)`, which creates the table if missing and then `ALTER TABLE … ADD COLUMN`s any column defined on the model but absent from the live table (additive only — it never drops or retypes a column, and a new `NOT NULL` column without a server default can't be added to a populated table). `ensure_vulnerabilities_schema` additionally migrates a pre-existing table off the old finding-id primary key: renames `id` → `vulnerability_id`, adds a surrogate `id` PK, repoints `remediations.vulnerability_id` from the finding id to the matching surrogate id, and re-creates the `remediations.vulnerability_id` → `vulnerabilities.id` foreign key.
 
 ### False-positive analysis — `fp_analysis`
 

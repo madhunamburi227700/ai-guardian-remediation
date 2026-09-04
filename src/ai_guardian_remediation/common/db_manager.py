@@ -4,7 +4,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from ai_guardian_remediation.storage.db.remediation import SQLRemediation, Status
-from ai_guardian_remediation.storage.db.vulnerabilities import SQLVulnerabilities, Severity
+from ai_guardian_remediation.storage.db.vulnerabilities import SQLVulnerabilities
 from ai_guardian_remediation.storage.db.scans import SQLScans
 from ai_guardian_remediation.storage.db.projects import SQLProjects
 
@@ -59,6 +59,18 @@ class DatabaseManager:
             logging.error("Vulnerability ID is not defined skipping DB op.")
             return remediation_id
 
+        # remediations.vulnerability_id is a foreign key into vulnerabilities.id
+        # (the surrogate primary key), so a new remediation row resolves the
+        # finding id to the vulnerabilities row saved just before it.
+        if status == Status.STARTED:
+            vulnerability_row_id = self.vulnerability.get_latest_id(vulnerability_id)
+            if not vulnerability_row_id:
+                logging.error(
+                    f"No vulnerabilities row for {vulnerability_id}; skipping remediation DB op."
+                )
+                return remediation_id
+            vulnerability_id = vulnerability_row_id
+
         # If remediation id is provided, proceed using the id
         if remediation_id:
             if status == Status.STARTED:
@@ -109,7 +121,7 @@ class DatabaseManager:
         scan_id: Optional[str] = None,
         rule_name: Optional[str] = None,
         rule_message: Optional[str] = None,
-        severity: Optional[Severity] = None,
+        severity: Optional[str] = None,
         vulnerability_details: Optional[dict] = None,
         vulnerability_description: Optional[str] = None,
         scan_type: Optional[str] = None,
@@ -127,8 +139,8 @@ class DatabaseManager:
         if scan_id:
             self.scan.create_scan(scan_id=scan_id, project_id=project_id)
 
-        self.vulnerability.create_vulnerability(
-            id=vulnerability_id,
+        return self.vulnerability.create_vulnerability(
+            vulnerability_id=vulnerability_id,
             scan_id=scan_id,
             rule_name=rule_name,
             rule_message=rule_message,

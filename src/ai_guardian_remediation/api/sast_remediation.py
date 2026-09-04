@@ -10,8 +10,6 @@ from pydantic import BaseModel, field_validator, ConfigDict
 from enum import Enum
 import logging
 
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
-
 
 class ModeFix(str, Enum):
     generate = "generate"
@@ -27,7 +25,7 @@ class SASTFixRequest(BaseModel):
     scan_type: Optional[str] = None
     project_id: str
     project_name: str
-    severity: Optional[Severity] = None
+    severity: Optional[str] = None
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None

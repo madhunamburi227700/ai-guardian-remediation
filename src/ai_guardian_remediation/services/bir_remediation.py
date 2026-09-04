@@ -14,7 +14,6 @@ import uuid
 
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 from ai_guardian_remediation.audit import client as audit
 
 logger = logging.getLogger(__name__)
@@ -40,7 +39,7 @@ class BIRRemediationService:
         scan_type: Optional[str] = None,
         project_id: Optional[str] = None,
         project_name: Optional[str] = None,
-        severity: Optional[Severity] = None,
+        severity: Optional[str] = None,
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
@@ -93,6 +92,7 @@ class BIRRemediationService:
         agent_failed = False
         failure_reason = None
         total_tokens = 0
+        claude_session_id = session_id
 
         try:
             if message_type == "start_generate":
@@ -162,6 +162,7 @@ class BIRRemediationService:
                 # for the audit trail. Nothing extra is shown in the UI here —
                 if isinstance(data, dict) and data.get("type") == "result":
                     total_tokens = data.get("total_tokens", 0) or 0
+                    claude_session_id = data.get("session_id") or claude_session_id
                     if data.get("is_error"):
                         agent_failed = True
                         failure_reason = (
@@ -222,5 +223,10 @@ class BIRRemediationService:
                 self.vulnerability_id,
                 self.team_id,
                 None,
-                {"conversation": streamer.all(), "agent_name": "BIR", "tokens_used": total_tokens},
+                {
+                    "conversation": streamer.all(),
+                    "agent_name": "BIR",
+                    "tokens_used": total_tokens,
+                    "session_id": claude_session_id,
+                },
             )

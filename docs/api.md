@@ -121,7 +121,7 @@ curl -N -X POST 'http://localhost:8588/cve-remediation/v1/fix?mode=apply' \
 
 ### `POST /cve-remediation/v1/fix-bulk`
 
-Same generate/apply model as `/v1/fix`, but accepts **multiple** CVE/GHSA ids for one package and resolves them together in a single agent session. Service: `CVEBulkRemediationService` (subclass of `CVERemediationService` — `generate_fix` is shared/unmodified; `apply_fix` is overridden for bulk branch/PR naming).
+Same generate/apply model as `/v1/fix`, but accepts **multiple** CVE/GHSA ids for one package and resolves them together in a single agent session. Service: `CVEBulkRemediationService` (subclass of `CVERemediationService` — `generate_fix` is shared/unmodified; `apply_fix` is overridden for bulk branch/PR naming). Accepts and persists the same tracking/finding fields as `/v1/fix` (`scan_id`, `scan_type`, `project_id`, `project_name`, `severity`, `vulnerability_description`, `context_type`, `started_by`, `azure_organization`); `rule_name` on the stored `vulnerabilities` row is the comma-joined `cve_ids`.
 
 **Query**
 
@@ -144,9 +144,18 @@ Same generate/apply model as `/v1/fix`, but accepts **multiple** CVE/GHSA ids fo
 | `session_id` | string | no | Resume prior agent session (required for `followup`) |
 | `user_message` | string | no | Required for meaningful follow-ups |
 | `user_email` | string | no | Approval email recipient |
+| `vulnerability_id` | string | yes | Finding id — without it nothing is persisted (`save_vulnerability` / `save_remediation` short-circuit on a falsy value) |
+| `team_id` | string | yes | Team correlation id (alias: `teamId`); `/history` filters on it |
 | `id` | string | no | Remediation id |
-| `vulnerability_id` | string | no | Finding id |
-| `hub_id` | string | no | Hub correlation id |
+| `scan_id` | string | no | Scan id |
+| `scan_type` | string | no | Scan type, stored as `vulnerabilities.type` |
+| `project_id` | string | no | Project id |
+| `project_name` | string | no | Project name |
+| `severity` | string | no | Free-form severity label, stored as-is |
+| `vulnerability_description` | string | no | Human-readable finding description |
+| `context_type` | string | no | Caller-supplied context tag (stored on `remediations`) |
+| `started_by` | string | no | Who initiated the remediation (stored on `remediations`) |
+| `azure_organization` | string | no | Azure DevOps organization (when `platform` is Azure DevOps) |
 
 `message_type` only affects behavior when `mode=generate`; `apply_fix` (`mode=apply`) ignores it and always runs the same commit/PR flow.
 

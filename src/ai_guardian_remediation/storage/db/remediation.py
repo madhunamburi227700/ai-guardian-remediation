@@ -7,7 +7,8 @@ import enum
 
 from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text, Integer, ForeignKey
 
-from ai_guardian_remediation.storage.db.db import Base
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
+from ai_guardian_remediation.storage.db.vulnerabilities import Vulnerabilities
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import ARRAY
 
@@ -24,12 +25,15 @@ class Remediation(Base):
     __tablename__ = "remediations"
 
     id = Column(String, primary_key=True)
-    vulnerability_id = Column(String, ForeignKey("vulnerabilities.id"), nullable=False)
+    vulnerability_id = Column(
+        String, ForeignKey("vulnerabilities.id"), nullable=False, index=True
+    )
     status = Column(Enum(Status), nullable=False)
     fix_commit_sha = Column(String)
     fix_branch = Column(String)
     pr_link = Column(String)
     prompt_id = Column(String)
+    session_id = Column(String, index=True)
     conversation = Column(ARRAY(Text), default=[])
     created_at = Column(DateTime(timezone=True), default=func.now())
     updated_at = Column(
@@ -132,6 +136,7 @@ class SQLRemediation:
                 "fix_branch": remediation.fix_branch,
                 "pr_link": remediation.pr_link,
                 "prompt_id": remediation.prompt_id,
+                "session_id": remediation.session_id,
                 "conversation": remediation.conversation,
                 "created_at": remediation.created_at,
                 "updated_at": remediation.updated_at,
@@ -147,10 +152,19 @@ class SQLRemediation:
             return None
 
     def get_remediations_by_vulnerability_id(self, vulnerability_id: str) -> list[dict]:
+        """Look up remediations by the finding id.
+
+        ``remediations.vulnerability_id`` is the surrogate ``vulnerabilities.id``,
+        so this resolves the finding id through the ``vulnerabilities`` table.
+        """
         try:
             remediations = (
                 self.session.query(Remediation)
-                .filter_by(vulnerability_id=vulnerability_id)
+                .join(
+                    Vulnerabilities,
+                    Vulnerabilities.id == Remediation.vulnerability_id,
+                )
+                .filter(Vulnerabilities.vulnerability_id == vulnerability_id)
                 .order_by(Remediation.created_at.desc())
                 .all()
             )
@@ -166,6 +180,7 @@ class SQLRemediation:
                     "fix_branch": r.fix_branch,
                     "pr_link": r.pr_link,
                     "prompt_id": r.prompt_id,
+                    "session_id": r.session_id,
                     "conversation": r.conversation,
                     "created_at": r.created_at,
                     "updated_at": r.updated_at,
@@ -185,14 +200,20 @@ class SQLRemediation:
     def update_feedback(
         self, remediation_id: str, user_liked: bool, user_feedback: Optional[str]
     ) -> None:
+        """Save feedback for a remediation.
+
+        Despite the name, callers pass the Claude session id (the id they
+        were given for the fix conversation), not ``remediations.id`` — so
+        the lookup filters on ``session_id``.
+        """
         try:
             remediation = (
                 self.session.query(Remediation)
-                .filter_by(vulnerability_id=remediation_id)
+                .filter_by(session_id=remediation_id)
                 .first()
             )
             if not remediation:
-                raise Exception(f"Could not find remediation with ID in database: {remediation_id}")
+                raise Exception(f"Could not find remediation with session ID in database: {remediation_id}")
 
             remediation.user_liked = user_liked
             remediation.user_feedback = user_feedback
@@ -201,3 +222,14 @@ class SQLRemediation:
             self.session.rollback()
             logging.error(str(e))
             raise
+
+
+def ensure_remediation_schema(engine) -> None:
+    """Create the remediations table and backfill any missing columns. Idempotent.
+
+    Additive columns added after the table first shipped (``context_type``,
+    ``started_by``, ``tokens_used``, ``agent_name``, ``prompt_id``,
+    ``session_id`` …) are all nullable, so they apply cleanly to a table that
+    already has rows.
+    """
+    ensure_table_schema(engine, Remediation.__table__)

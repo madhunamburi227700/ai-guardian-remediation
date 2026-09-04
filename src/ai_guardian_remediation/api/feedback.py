@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/feedback", tags=["feedback"])
 
 class RemediationFeedback(BaseModel):
+    # Despite the name, this is the Claude session id for the fix
+    # conversation, not remediations.id — see SQLRemediation.update_feedback.
     remediation_id: str
     user_liked: bool
     feedback: Optional[str] = None

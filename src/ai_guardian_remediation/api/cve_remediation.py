@@ -12,8 +12,6 @@ from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
 from enum import Enum
 import logging
 
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
-
 
 class FixRequest(BaseModel):
     id: Optional[str] = None
@@ -24,7 +22,7 @@ class FixRequest(BaseModel):
     scan_type: Optional[str] = None
     project_id: str
     project_name: str
-    severity: Optional[Severity] = None
+    severity: Optional[str] = None
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None
@@ -50,15 +48,26 @@ class FixRequest(BaseModel):
 class BulkFixRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     id: Optional[str] = None
-    vulnerability_id: Optional[str] = None
-    team_id: Optional[str] = Field(
-        default=None,
+    # Required: db_manager.save_vulnerability / save_remediation short-circuit
+    # with "Vulnerability ID is not defined skipping DB op." when this is falsy,
+    # so a bulk request without it persists nothing at all.
+    vulnerability_id: str
+    team_id: str = Field(
         validation_alias=AliasChoices("team_id", "teamId"),
     )
     session_id: Optional[str] = None
+    scan_id: Optional[str] = None
+    scan_type: Optional[str] = None
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
+    severity: Optional[str] = None
+    vulnerability_description: Optional[str] = None
+    context_type: Optional[str] = None
+    started_by: Optional[str] = None
     token: str
     platform: str
     organization: str
+    azure_organization: Optional[str] = None
     repository: str
     cve_ids: List[str]
     package: str
@@ -173,6 +182,15 @@ async def fix_bulk(
             remediation_id=input.id,
             team_id=input.team_id,
             user_email=input.user_email,
+            azure_organization=input.azure_organization,
+            scan_id=input.scan_id,
+            scan_type=input.scan_type,
+            project_id=input.project_id,
+            project_name=input.project_name,
+            severity=input.severity,
+            vulnerability_description=input.vulnerability_description,
+            context_type=input.context_type,
+            started_by=input.started_by,
         )
 
         match mode:
