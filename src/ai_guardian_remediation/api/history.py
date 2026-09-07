@@ -31,7 +31,10 @@ async def get_remediation_history(team_id: str) -> List[dict]:
     try:
         query = (
             db.query(Vulnerabilities, Remediation, Scans, Projects)
-            .join(Remediation, Remediation.vulnerability_id == Vulnerabilities.id)
+            .join(
+                Remediation,
+                Remediation.vulnerability_id == Vulnerabilities.id,
+            )
             .outerjoin(Scans, Scans.scan_id == Vulnerabilities.scan_id)
             .outerjoin(Projects, Projects.project_id == Scans.project_id)
             .filter(
@@ -40,9 +43,21 @@ async def get_remediation_history(team_id: str) -> List[dict]:
         )
 
         for vulnerability, remediation, scan, project in query.all():
+            details = vulnerability.vulnerability_details or {}
+            if not isinstance(details, dict):
+                details = {}
+
+            project_id = None
+            if project:
+                project_id = project.project_id
+            elif scan:
+                project_id = scan.project_id
+
             history.append(
                 {
                     "project_name": project.project_name if project else None,
+                    "project_id": project_id,
+                    "vulnerability_id": vulnerability.vulnerability_id,
                     "scan_type": vulnerability.type,
                     "rule_name": vulnerability.rule_name,
                     "rule_message": vulnerability.rule_message,
@@ -53,6 +68,11 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                     "context_type": remediation.context_type,
                     "started_by": remediation.started_by,
                     "start_time": remediation.created_at,
+                    "pr_link": remediation.pr_link,
+                    "platform": details.get("platform"),
+                    "organization": details.get("organization"),
+                    "repository": details.get("repository"),
+                    "branch": details.get("branch"),
                 }
             )
     except Exception as exc:

@@ -95,15 +95,24 @@ async def lifespan(app: FastAPI):
             logger.exception("Failed to ensure false-positive detection schema")
 
         try:
-            # Import the models so create_all() registers every table
-            # (remediations, vulnerabilities, scans, projects).
-            from ai_guardian_remediation.storage.db import (
-                remediation as _remediation_model,  # noqa: F401
-                vulnerabilities as _vuln_model,  # noqa: F401
-                scans as _scans_model,  # noqa: F401
-                projects as _projects_model,  # noqa: F401
+            from ai_guardian_remediation.storage.db.projects import (
+                ensure_projects_schema,
+            )
+            from ai_guardian_remediation.storage.db.scans import ensure_scans_schema
+            from ai_guardian_remediation.storage.db.vulnerabilities import (
+                ensure_vulnerabilities_schema,
+            )
+            from ai_guardian_remediation.storage.db.remediation import (
+                ensure_remediation_schema,
             )
 
+            # Create each table if missing and backfill any columns added since
+            # it first shipped. Ordered by foreign-key dependency; vulnerabilities
+            # additionally migrates the old finding-id primary key in place.
+            ensure_projects_schema(_db.engine)
+            ensure_scans_schema(_db.engine)
+            ensure_vulnerabilities_schema(_db.engine)
+            ensure_remediation_schema(_db.engine)
             Base.metadata.create_all(bind=_db.engine)
         except Exception as exc:
             logging.warning(

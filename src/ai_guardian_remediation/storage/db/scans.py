@@ -4,7 +4,7 @@ from typing import Optional
 from sqlalchemy import Column, ForeignKey, String
 from sqlalchemy.orm import Session
 
-from ai_guardian_remediation.storage.db.db import Base
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
 from ai_guardian_remediation.storage.db.projects import Projects  # noqa: F401  (FK target)
 
 
@@ -50,8 +50,5 @@ class SQLScans:
 
 
 def ensure_scans_schema(engine) -> None:
-    """Create the scans table if it does not exist. Idempotent."""
-    try:
-        Scans.__table__.create(bind=engine, checkfirst=True)
-    except Exception as exc:
-        logging.error("Failed to ensure scans schema: %s", exc)
+    """Create the scans table and backfill any missing columns. Idempotent."""
+    ensure_table_schema(engine, Scans.__table__)

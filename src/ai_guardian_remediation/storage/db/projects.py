@@ -4,7 +4,7 @@ from typing import Optional
 from sqlalchemy import Column, String
 from sqlalchemy.orm import Session
 
-from ai_guardian_remediation.storage.db.db import Base
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
 
 
 class Projects(Base):
@@ -49,8 +49,5 @@ class SQLProjects:
 
 
 def ensure_projects_schema(engine) -> None:
-    """Create the projects table if it does not exist. Idempotent."""
-    try:
-        Projects.__table__.create(bind=engine, checkfirst=True)
-    except Exception as exc:
-        logging.error("Failed to ensure projects schema: %s", exc)
+    """Create the projects table and backfill any missing columns. Idempotent."""
+    ensure_table_schema(engine, Projects.__table__)

@@ -28,7 +28,6 @@ import logging
 
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
-from ai_guardian_remediation.storage.db.vulnerabilities import Severity
 from ai_guardian_remediation.audit import client as audit
 
 
@@ -64,7 +63,7 @@ class CVERemediationService:
         scan_type: Optional[str] = None,
         project_id: Optional[str] = None,
         project_name: Optional[str] = None,
-        severity: Optional[Severity] = None,
+        severity: Optional[str] = None,
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
@@ -150,6 +149,7 @@ class CVERemediationService:
         agent_failed = False
         failure_reason = None
         total_tokens = 0
+        claude_session_id = session_id
 
         try:
             if message_type == "start_generate":
@@ -236,6 +236,7 @@ class CVERemediationService:
                 # for the audit trail. Nothing extra is shown in the UI here —
                 if isinstance(data, dict) and data.get("type") == "result":
                     total_tokens = data.get("total_tokens", 0) or 0
+                    claude_session_id = data.get("session_id") or claude_session_id
                     if data.get("is_error"):
                         agent_failed = True
                         failure_reason = (
@@ -294,7 +295,12 @@ class CVERemediationService:
                 self.vulnerability_id,
                 self.team_id,
                 None,
-                {"conversation": streamer.all(), "agent_name": "CVE", "tokens_used": total_tokens},
+                {
+                    "conversation": streamer.all(),
+                    "agent_name": "CVE",
+                    "tokens_used": total_tokens,
+                    "session_id": claude_session_id,
+                },
             )
 
     async def apply_fix(self):
@@ -416,6 +422,15 @@ class CVEBulkRemediationService(CVERemediationService):
         remediation_id: Optional[str] = None,
         team_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        azure_organization: Optional[str] = None,
+        scan_id: Optional[str] = None,
+        scan_type: Optional[str] = None,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        severity: Optional[str] = None,
+        vulnerability_description: Optional[str] = None,
+        context_type: Optional[str] = None,
+        started_by: Optional[str] = None,
     ):
         self.cve_ids = cve_ids  # must be set before super().__init__ calls _get_cloned_path
         super().__init__(
@@ -430,6 +445,15 @@ class CVEBulkRemediationService(CVERemediationService):
             remediation_id=remediation_id,
             team_id=team_id,
             user_email=user_email,
+            azure_organization=azure_organization,
+            scan_id=scan_id,
+            scan_type=scan_type,
+            project_id=project_id,
+            project_name=project_name,
+            severity=severity,
+            vulnerability_description=vulnerability_description,
+            context_type=context_type,
+            started_by=started_by,
         )
 
     def _get_cloned_path(self, repository, branch, cve_id, vulnerability_id, remediation_id):
