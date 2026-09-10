@@ -40,6 +40,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
             .filter(
                 Remediation.team_id.in_(team_ids),
             )
+            .order_by(Remediation.updated_at.desc())
         )
 
         for vulnerability, remediation, scan, project in query.all():
@@ -58,6 +59,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                     "project_name": project.project_name if project else None,
                     "project_id": project_id,
                     "vulnerability_id": vulnerability.vulnerability_id,
+                    "scan_id": vulnerability.scan_id,
                     "scan_type": vulnerability.type,
                     "rule_name": vulnerability.rule_name,
                     "rule_message": vulnerability.rule_message,
@@ -65,14 +67,21 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                     "status": remediation.status,
                     "severity": vulnerability.severity,
                     "conversation": remediation.conversation,
+                    "session_id": remediation.session_id,
                     "context_type": remediation.context_type,
                     "started_by": remediation.started_by,
+                    "integrator_account_id": remediation.integrator_account_id,
                     "start_time": remediation.created_at,
                     "pr_link": remediation.pr_link,
                     "platform": details.get("platform"),
                     "organization": details.get("organization"),
                     "repository": details.get("repository"),
                     "branch": details.get("branch"),
+                    "file_path": details.get("file_path"),
+                    "line_number": details.get("line_no", details.get("line_number")),
+                    "package": details.get("package"),
+                    "cve_id": details.get("cve_id"),
+                    "provider": "claude_code"
                 }
             )
     except Exception as exc:

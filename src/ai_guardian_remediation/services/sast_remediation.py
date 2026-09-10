@@ -62,6 +62,7 @@ class SASTRemediationService:
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
+        integrator_account_id: Optional[str] = None,
     ):
         # TODO: Verify that this url is github and is able to get the root url
         # TODO: Some initial checks
@@ -89,6 +90,7 @@ class SASTRemediationService:
         self.vulnerability_description = vulnerability_description
         self.context_type = context_type
         self.started_by = started_by
+        self.integrator_account_id = integrator_account_id
         self.provider = platform.lower()
         self.db_manager = (
             DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
@@ -194,6 +196,7 @@ class SASTRemediationService:
                     Status.STARTED,
                     context_type=self.context_type,
                     started_by=self.started_by,
+                    integrator_account_id=self.integrator_account_id,
                 )
 
                 yield streamer.emit(

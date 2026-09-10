@@ -67,6 +67,7 @@ class CVERemediationService:
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
+        integrator_account_id: Optional[str] = None,
     ):
         # TODO: Change this for other SCMs
         self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
@@ -86,6 +87,7 @@ class CVERemediationService:
         self.vulnerability_description = vulnerability_description
         self.context_type = context_type
         self.started_by = started_by
+        self.integrator_account_id = integrator_account_id
         self.email_manager = EmailManager(user_email, "CVE")
 
         # Change this
@@ -192,6 +194,7 @@ class CVERemediationService:
                     Status.STARTED,
                     context_type=self.context_type,
                     started_by=self.started_by,
+                    integrator_account_id=self.integrator_account_id,
                 )
 
                 yield streamer.emit(
@@ -431,6 +434,7 @@ class CVEBulkRemediationService(CVERemediationService):
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
+        integrator_account_id: Optional[str] = None,
     ):
         self.cve_ids = cve_ids  # must be set before super().__init__ calls _get_cloned_path
         super().__init__(
@@ -454,6 +458,7 @@ class CVEBulkRemediationService(CVERemediationService):
             vulnerability_description=vulnerability_description,
             context_type=context_type,
             started_by=started_by,
+            integrator_account_id=integrator_account_id,
         )
 
     def _get_cloned_path(self, repository, branch, cve_id, vulnerability_id, remediation_id):

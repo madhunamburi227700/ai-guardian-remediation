@@ -66,6 +66,7 @@ class CSPMRemediationService:
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
+        integrator_account_id: Optional[str] = None,
     ):
         self.rule = rule
         self.rule_message = rule_message
@@ -85,6 +86,7 @@ class CSPMRemediationService:
         self.vulnerability_description = vulnerability_description
         self.context_type = context_type
         self.started_by = started_by
+        self.integrator_account_id = integrator_account_id
         self.artifact_sha = artifact_sha or ""
         self.commit_sha = commit_sha or ""
         self.resource_id = item_id or ""
@@ -265,6 +267,7 @@ class CSPMRemediationService:
                     Status.STARTED,
                     context_type=self.context_type,
                     started_by=self.started_by,
+                    integrator_account_id=self.integrator_account_id,
                 )
 
                 # ── Code flow: clone repo ─────────────────────────────────────────

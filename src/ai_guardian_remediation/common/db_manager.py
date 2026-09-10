@@ -51,6 +51,7 @@ class DatabaseManager:
         extra_fields: dict = None,
         context_type: str = None,
         started_by: str = None,
+        integrator_account_id: str = None,
     ) -> Optional[str]:
         if extra_fields is None:
             extra_fields = {}
@@ -80,6 +81,7 @@ class DatabaseManager:
                     team_id=team_id,
                     context_type=context_type,
                     started_by=started_by,
+                    integrator_account_id=integrator_account_id,
                 )
             else:
                 if not self.remediation.get_remediation_by_id(remediation_id):
@@ -98,6 +100,7 @@ class DatabaseManager:
                     team_id=team_id,
                     context_type=context_type,
                     started_by=started_by,
+                    integrator_account_id=integrator_account_id,
                 )
             else:
                 # Progress update for a remediation started without an explicit
