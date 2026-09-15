@@ -48,6 +48,7 @@ class Remediation(Base):
     tokens_used = Column(Integer, default=0)
     context_type = Column(String)
     started_by = Column(String)
+    integrator_account_id = Column(String)
 
 
 class SQLRemediation:
@@ -61,6 +62,7 @@ class SQLRemediation:
         team_id: str,
         context_type: str = None,
         started_by: str = None,
+        integrator_account_id: str = None,
     ) -> str:
         remediation = Remediation(
             id=id or str(uuid.uuid4()),
@@ -68,6 +70,7 @@ class SQLRemediation:
             team_id=team_id,
             context_type=context_type,
             started_by=started_by,
+            integrator_account_id=integrator_account_id,
             status=Status.STARTED,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
@@ -146,6 +149,7 @@ class SQLRemediation:
                 "agent_name": remediation.agent_name,
                 "context_type": remediation.context_type,
                 "started_by": remediation.started_by,
+                "integrator_account_id": remediation.integrator_account_id,
             }
         except Exception as e:
             logging.error(f"Failed to get remediation: {str(e)}")
@@ -190,6 +194,7 @@ class SQLRemediation:
                     "agent_name": r.agent_name,
                     "context_type": r.context_type,
                     "started_by": r.started_by,
+                    "integrator_account_id": r.integrator_account_id,
                 }
                 for r in remediations
             ]

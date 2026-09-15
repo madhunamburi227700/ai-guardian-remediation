@@ -28,6 +28,7 @@ class CSPMRemediationRequest(BaseModel):
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None
+    integrator_account_id: Optional[str] = None
     token: Optional[str] = None
     platform: Optional[str] = None
     organization: Optional[str] = None
@@ -106,6 +107,7 @@ async def cspm_remediation(
             vulnerability_description=input.vulnerability_description,
             context_type=input.context_type,
             started_by=input.started_by,
+            integrator_account_id=input.integrator_account_id,
         )
         return StreamingResponse(
             service.generate_fix(

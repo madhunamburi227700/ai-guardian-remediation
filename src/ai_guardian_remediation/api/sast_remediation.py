@@ -29,6 +29,7 @@ class SASTFixRequest(BaseModel):
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None
+    integrator_account_id: Optional[str] = None
     token: str
     platform: str
     organization: str
@@ -87,6 +88,7 @@ async def fix_sast_remediation(
             vulnerability_description=input.vulnerability_description,
             context_type=input.context_type,
             started_by=input.started_by,
+            integrator_account_id=input.integrator_account_id,
         )
 
         match mode:

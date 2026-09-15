@@ -43,6 +43,7 @@ class BIRRemediationService:
         vulnerability_description: Optional[str] = None,
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
+        integrator_account_id: Optional[str] = None,
     ):
         self.dockerfile = dockerfile
         self.vulnerability = {
@@ -66,6 +67,7 @@ class BIRRemediationService:
         self.vulnerability_description = vulnerability_description
         self.context_type = context_type
         self.started_by = started_by
+        self.integrator_account_id = integrator_account_id
 
         self.db_manager = (
             DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
@@ -137,6 +139,7 @@ class BIRRemediationService:
                     Status.STARTED,
                     context_type=self.context_type,
                     started_by=self.started_by,
+                    integrator_account_id=self.integrator_account_id,
                 )
 
                 # Audit event for Remediation Started
