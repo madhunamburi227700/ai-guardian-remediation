@@ -14,7 +14,7 @@ from fastapi import APIRouter, Query
 from fastapi.exceptions import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from ai_guardian_remediation.services.false_positive import (
     CreateResult,
@@ -59,7 +59,13 @@ class TriggerRequest(BaseModel):
     AWS_SECRET_ACCESS_KEY: str = Field(repr=False)
     S3_ENDPOINT_URL: str
     commit: Optional[str] = None
-    token: Optional[str] = Field(default=None, repr=False)  # git token to clone the repo
+    # SSD sends the git token as "sourceCodeToken"; accept either name so private
+    # repos clone correctly (an unknown field would be silently dropped -> no auth).
+    token: Optional[str] = Field(
+        default=None,
+        repr=False,
+        validation_alias=AliasChoices("sourceCodeToken", "token"),
+    )
     scan_type: Optional[str] = "sast"
 
     @field_validator("repositoryUrl")

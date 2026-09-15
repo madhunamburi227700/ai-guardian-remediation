@@ -2,7 +2,7 @@
 """Group Semgrep findings by source file.
 
 Usage:
-    python -m ai_guardian_remediation.false_positive_detection.group_findings_by_file \
+    python -m ai_guardian_remediation.false_positive_detection.sast.group_findings_by_file \
         input_findings.json output_grouped.json
 """
 

@@ -25,21 +25,48 @@ from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.common.git_manager import GitRepoManager
 from ai_guardian_remediation.core.agents.false_positive.factory import (
     get_false_positive_agent,
+    get_sca_false_positive_agent,
 )
-from ai_guardian_remediation.false_positive_detection.group_findings_by_file import (
+from ai_guardian_remediation.false_positive_detection.sast.group_findings_by_file import (
     base_key_parts,
     group_findings_by_file,
     make_finding_id,
+)
+from ai_guardian_remediation.false_positive_detection.sca.group_vulnerabilities_by_component import (
+    _unwrap,
+    adapt_component_wise,
+    group_vulnerabilities_by_component,
+    is_component_wise,
 )
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.fp_analysis import SQLFPAnalysis
 from ai_guardian_remediation.storage.db.false_positive_detection import (
     SQLFalsePositiveDetection,
 )
+from ai_guardian_remediation.storage.db.fp_sca_detection import SQLFPScaDetection
 
 logger = logging.getLogger(__name__)
 
 _CORE_FIELDS = {"finding_id", "rule_name", "rule_message", "location", "cwe"}
+# Original-row fields that map to dedicated fp_sca_detection columns; everything
+# else on the row is preserved in the JSONB metadata blob.
+_SCA_CORE_FIELDS = {
+    "component", "installedVersion", "fixedVersion", "vulnerability", "title",
+    "severity", "cweList",
+}
+# Verdict fields the SCA write-back appends to each original flat row.
+_SCA_VERDICT_FIELDS = (
+    "affects", "confidence", "reasoning", "exploitation_evidence",
+)
+
+
+def _sca_is_analyzed(vuln: dict[str, Any]) -> bool:
+    """True if a vulnerability already carries a verdict from a prior run.
+
+    Presence of ``affects`` (the UI verdict field) marks it as already analyzed.
+    Such entries are skipped on re-analysis so re-sending the same file only
+    classifies newly-added components/vulnerabilities (idempotent re-runs)."""
+    return isinstance(vuln, dict) and "affects" in vuln
 
 
 class RunStatus(StrEnum):
@@ -173,7 +200,6 @@ class FalsePositiveService:
     async def run(self) -> None:
         db = Session()
         sql_analysis = SQLFPAnalysis(db)
-        sql_findings = SQLFalsePositiveDetection(db)
         git_manager = GitRepoManager(
             repo_url=self.repository_url, clone_path=self.clone_path,
             branch=self.branch, token=self.token, commit=self.commit,
@@ -184,52 +210,24 @@ class FalsePositiveService:
                 started_at=datetime.now(timezone.utc),
             )
 
-            # 1. source code
+            # 1. source code (both SAST and SCA need the repo for reachability)
             if not git_manager.clone_repo():
                 raise RuntimeError(f"Failed to clone {self.repository_url}")
 
-            # 2. findings file from S3/MinIO
-            report = self._download_findings()
-            grouped = group_findings_by_file(report, track_id=self.track_id)
-            total = sum(g["total_findings"] for g in grouped["files"])
-            sql_analysis.update_status(
-                self.track_id, RunStatus.IN_PROGRESS, total_findings=total, tool=self.tool,
-            )
-
-            # 3. persist findings (verdicts NULL)
-            all_rows = [
-                self._to_detection_row(f)
-                for g in grouped["files"]
-                for f in g["findings"]
-            ]
-            sql_findings.insert_findings(
-                track_id=self.track_id, findings=all_rows, scan_type=self.scan_type,
-            )
-
-            # 4. classify each file, write verdicts (and collect them for write-back)
-            agent = get_false_positive_agent(
-                provider=settings.REMEDIATION_AGENT, source_path=self.clone_path,
-            )
-            verdict_by_id: dict[str, dict[str, Any]] = {}
-            for g in grouped["files"]:
-                verdicts = await agent.analyze_file(g["file_path"], g["findings"])
-                for v in verdicts:
-                    verdict_by_id[v["finding_id"]] = v
-                    sql_findings.update_verdict(
-                        finding_id=v["finding_id"],
-                        false_positive=v.get("false_positive"),
-                        fp_reasoning=v.get("fp_reasoning"),
-                        fp_confidence=v.get("fp_confidence"),
-                    )
-
-            # 5. enrich the original findings.json and push it back to MinIO
-            self._write_back(report, verdict_by_id)
+            # 2. dispatch by scan type
+            if self.scan_type == "sca":
+                total = await self._run_sca_pipeline(db, sql_analysis)
+            else:
+                total = await self._run_sast_pipeline(db, sql_analysis)
 
             sql_analysis.update_status(
                 self.track_id, RunStatus.COMPLETED,
                 completed_at=datetime.now(timezone.utc),
             )
-            logger.info("FP analysis completed for track %s (%d findings)", self.track_id, total)
+            logger.info(
+                "FP analysis (%s) completed for track %s (%d findings)",
+                self.scan_type, self.track_id, total,
+            )
         except Exception as exc:
             logger.error("FP analysis failed for track %s: %s", self.track_id, exc, exc_info=True)
             sql_analysis.update_status(
@@ -240,6 +238,139 @@ class FalsePositiveService:
         finally:
             git_manager.cleanup_repo()
             db.close()
+
+    async def _run_sast_pipeline(self, db, sql_analysis) -> int:
+        """SAST: group findings by file, classify each file, enrich findings.json."""
+        sql_findings = SQLFalsePositiveDetection(db)
+
+        report = self._download_findings()
+        grouped = group_findings_by_file(report, track_id=self.track_id)
+        total = sum(g["total_findings"] for g in grouped["files"])
+        sql_analysis.update_status(
+            self.track_id, RunStatus.IN_PROGRESS, total_findings=total, tool=self.tool,
+        )
+
+        all_rows = [
+            self._to_detection_row(f)
+            for g in grouped["files"]
+            for f in g["findings"]
+        ]
+        sql_findings.insert_findings(
+            track_id=self.track_id, findings=all_rows, scan_type=self.scan_type,
+        )
+
+        agent = get_false_positive_agent(
+            provider=settings.REMEDIATION_AGENT, source_path=self.clone_path,
+        )
+        verdict_by_id: dict[str, dict[str, Any]] = {}
+        for g in grouped["files"]:
+            verdicts = await agent.analyze_file(g["file_path"], g["findings"])
+            for v in verdicts:
+                verdict_by_id[v["finding_id"]] = v
+                sql_findings.update_verdict(
+                    finding_id=v["finding_id"],
+                    false_positive=v.get("false_positive"),
+                    fp_reasoning=v.get("fp_reasoning"),
+                    fp_confidence=v.get("fp_confidence"),
+                )
+
+        self._write_back(report, verdict_by_id)
+        return total
+
+    async def _run_sca_pipeline(self, db, sql_analysis) -> int:
+        """SCA: normalize+group the flat report by component, classify each
+        component, then enrich the ORIGINAL flat report and push it back.
+
+        The component-wise grouping is transient (LLM batching only); verdicts are
+        written back to the original flat rows, matched by (component, cve)."""
+        sql_det = SQLFPScaDetection(db)
+
+        # Downloaded before the try: if we can't even read the file we must not
+        # overwrite it with an (empty) error envelope — leave the original alone.
+        report = self._download_findings_list()
+        try:
+            # The report may arrive already grouped by component or as a flat list.
+            # Only flat input needs grouping; either way the verdicts are written
+            # back in the SAME shape we received.
+            already_grouped = is_component_wise(report)
+            if already_grouped:
+                grouped = adapt_component_wise(report, track_id=self.track_id)
+            else:
+                grouped = group_vulnerabilities_by_component(report, track_id=self.track_id)
+            total = grouped["totalFindings"]
+            sql_analysis.update_status(
+                self.track_id, RunStatus.IN_PROGRESS, total_findings=total, tool=self.tool,
+            )
+
+            # Incremental: skip vulnerabilities that already carry a verdict from a
+            # prior run, so re-sending the same file only analyzes newly-added
+            # components/vulnerabilities. Already-analyzed entries are preserved
+            # untouched in the write-back.
+            pending_by_comp = [
+                (comp, [v for v in comp["vulnerabilities"] if not _sca_is_analyzed(v)])
+                for comp in grouped["components"]
+            ]
+            pending_by_comp = [(comp, pend) for comp, pend in pending_by_comp if pend]
+            pending_total = sum(len(pend) for _, pend in pending_by_comp)
+            if pending_total < total:
+                logger.info(
+                    "SCA FP: %d/%d finding(s) already analyzed; classifying %d new one(s) "
+                    "for track %s", total - pending_total, total, pending_total, self.track_id,
+                )
+
+            # persist detections (verdicts NULL) for the pending findings only
+            all_dets = [
+                self._to_sca_detection_row(comp, vuln)
+                for comp, pend in pending_by_comp
+                for vuln in pend
+            ]
+            if all_dets:
+                sql_det.insert_detections(
+                    track_id=self.track_id, detections=all_dets, scan_type=self.scan_type,
+                )
+
+            # classify one component per agent call (pending vulnerabilities only)
+            agent = get_sca_false_positive_agent(
+                provider=settings.REMEDIATION_AGENT, source_path=self.clone_path,
+            )
+            verdict_by_key: dict[tuple, dict[str, Any]] = {}
+            for comp, pend in pending_by_comp:
+                verdicts = await agent.analyze_component(
+                    comp["component"], comp.get("installedVersion"),
+                    comp.get("ecosystem"), pend,
+                )
+                for v in verdicts:
+                    verdict_by_key[(comp["component"], v["cve"])] = v
+                    sql_det.update_verdict(
+                        detection_id=v["detection_id"],
+                        false_positive=v.get("false_positive"),
+                        fp_reason=v.get("fp_reason"),
+                        fp_reasoning=v.get("fp_reasoning"),
+                        fp_confidence=v.get("fp_confidence"),
+                        exploitation_evidence=v.get("exploitation_evidence"),
+                        app_source=v.get("app_source"),
+                    )
+
+            # enrich the ORIGINAL report in place (same shape we received) and push back
+            if already_grouped:
+                self._write_back_sca_component_wise(report, verdict_by_key)
+            else:
+                self._write_back_sca(report, verdict_by_key)
+            return total
+        except Exception as exc:
+            # The UI parses the enriched file, not the API response — so on failure
+            # still write the file with the original components (untouched) and the
+            # error in aiError, then re-raise so the run is marked FAILED (API 500).
+            ai_error = (
+                f"scan failed for trackID {self.track_id}: {_safe_error_message(exc)}"
+            )
+            try:
+                self._upload_sca_envelope(report, ai_error=ai_error)
+            except Exception:
+                logger.exception(
+                    "Could not write SCA error envelope for track %s", self.track_id
+                )
+            raise
 
     def _s3_client(self):
         return boto3.client(
@@ -254,6 +385,28 @@ class FalsePositiveService:
         buf = io.BytesIO()
         self._s3_client().download_fileobj(bucket, key, buf)
         return json.loads(buf.getvalue().decode("utf-8"))
+
+    def _download_findings_list(self) -> list[dict[str, Any]]:
+        """Download the SCA vulnerability report and return the list of findings.
+
+        Accepts two input shapes:
+          * a bare top-level JSON list ``[ ... ]``, or
+          * an object wrapping the list under ``components`` — ``{"components": [ ... ]}``
+            (the same envelope shape SSD/the UI use). This may also already carry
+            ``aiEnabled``/``aiError`` from a previous run; only ``components`` is read.
+        """
+        bucket, key = _split_s3_path(self.file_path)
+        buf = io.BytesIO()
+        self._s3_client().download_fileobj(bucket, key, buf)
+        data = json.loads(buf.getvalue().decode("utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("components"), list):
+            return data["components"]
+        if isinstance(data, list):
+            return data
+        raise ValueError(
+            "SCA report must be a top-level JSON list, or an object with a "
+            "'components' list"
+        )
 
     def _write_back(
         self, report: dict[str, Any], verdict_by_id: dict[str, dict[str, Any]]
@@ -336,6 +489,176 @@ class FalsePositiveService:
             "metadata": metadata or None,
         }
 
+    @staticmethod
+    def _to_sca_detection_row(
+        component: dict[str, Any], vuln: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Shape a grouped (component, vuln) pair into an fp_sca_detection row."""
+        # Everything on the vuln that isn't a dedicated column goes to metadata,
+        # plus component-level artifact context.
+        metadata = {
+            k: v for k, v in vuln.items()
+            if k not in _SCA_CORE_FIELDS
+            and k not in ("detection_id", "fixedVersion", "vulnerability")
+        }
+        for k in ("Artifacts", "ArtifactSha", "Tool"):
+            if component.get(k) is not None:
+                metadata[k] = component.get(k)
+        return {
+            "detection_id": vuln["detection_id"],
+            "component": component.get("component"),
+            "ecosystem": component.get("ecosystem"),
+            "installed_version": component.get("installedVersion"),
+            "fixed_version": vuln.get("fixedVersion"),
+            "cve": vuln.get("vulnerability"),
+            "title": vuln.get("title"),
+            "severity": vuln.get("severity"),
+            "cwe": vuln.get("cweList"),
+            "metadata": metadata or None,
+        }
+
+    def _upload_sca_envelope(
+        self, components: list[dict[str, Any]], ai_error: Optional[str]
+    ) -> None:
+        """Write the SCA report to S3 wrapped in the UI envelope.
+
+        The SCA output is an object (not a bare array) so an AI error has a place
+        to live in the file itself — the UI parses the file, not the API response.
+
+            success: {"aiEnabled": true, "components": [...]}
+            failure: {"aiEnabled": true, "aiError": <reason>, "components": [...]}
+
+        On success ``ai_error`` is None and ``components`` are enriched, and the
+        ``aiError`` key is omitted entirely (per UI contract). On failure
+        ``ai_error`` carries the reason and ``components`` are the original rows,
+        untouched (no verdict fields)."""
+        envelope: dict[str, Any] = {"aiEnabled": True}
+        if ai_error is not None:
+            envelope["aiError"] = ai_error
+        envelope["components"] = components
+        bucket, key = _split_s3_path(self.file_path)
+        body = json.dumps(envelope, indent=2).encode("utf-8")
+        self._s3_client().put_object(Bucket=bucket, Key=key, Body=body)
+        logger.info(
+            "Uploaded SCA report to s3://%s/%s (aiError=%s, %d components)",
+            bucket, key, bool(ai_error), len(components),
+        )
+
+    def _write_back_sca(
+        self, report: list[dict[str, Any]], verdict_by_key: dict[tuple, dict[str, Any]]
+    ) -> None:
+        """Enrich each original flat row with the verdict fields, verify nothing
+        changed except the new fields, then push the enriched report back to S3
+        (replacing the original). Verdicts matched by (component, cve)."""
+        original = copy.deepcopy(report)
+        enriched = copy.deepcopy(report)
+
+        for row in enriched:
+            component = _unwrap(row.get("component"))
+            cve = row.get("vulnerability")
+            verdict = verdict_by_key.get((component, cve))
+            if verdict is None:
+                # Already analyzed in a prior run — keep its existing verdict as-is.
+                if _sca_is_analyzed(row):
+                    continue
+                raise RuntimeError(
+                    f"Missing SCA verdict for ({component}, {cve}); "
+                    "enriched file not uploaded."
+                )
+
+            fp = verdict.get("false_positive")
+            if not isinstance(fp, bool):
+                raise RuntimeError(
+                    f"Invalid SCA verdict for ({component}, {cve}); false_positive "
+                    "must be boolean. Enriched file not uploaded."
+                )
+            reasoning = verdict.get("fp_reasoning")
+            if not isinstance(reasoning, str) or not reasoning.strip():
+                raise RuntimeError(
+                    f"Missing SCA reasoning for ({component}, {cve}); "
+                    "enriched file not uploaded."
+                )
+
+            # affects = INVERSE of false_positive (UI contract, same as SAST).
+            row["affects"] = not fp
+            row["confidence"] = verdict.get("fp_confidence")
+            row["reasoning"] = reasoning
+            row["exploitation_evidence"] = verdict.get("exploitation_evidence")
+
+        # integrity check: enriched must equal original except the verdict fields.
+        def _strip(rep: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            r = copy.deepcopy(rep)
+            for row in r:
+                for k in _SCA_VERDICT_FIELDS:
+                    row.pop(k, None)
+            return r
+
+        if _strip(enriched) != _strip(original):
+            raise RuntimeError(
+                f"Enriched SCA report differs from the original beyond the verdict "
+                f"fields for track {self.track_id}; enriched file not uploaded."
+            )
+
+        self._upload_sca_envelope(enriched, ai_error=None)
+
+    def _write_back_sca_component_wise(
+        self, report: list[dict[str, Any]], verdict_by_key: dict[tuple, dict[str, Any]]
+    ) -> None:
+        """Enrich an ALREADY component-wise report: add the verdict fields to each
+        nested vulnerability, verify nothing else changed, then push it back to S3
+        in the same component-wise shape. Verdicts matched by (component, cve)."""
+        original = copy.deepcopy(report)
+        enriched = copy.deepcopy(report)
+
+        for comp in enriched:
+            component = _unwrap(comp.get("component"))
+            for v in comp.get("vulnerabilities") or []:
+                cve = v.get("vulnerability")
+                verdict = verdict_by_key.get((component, cve))
+                if verdict is None:
+                    # Already analyzed in a prior run — keep its existing verdict as-is.
+                    if _sca_is_analyzed(v):
+                        continue
+                    raise RuntimeError(
+                        f"Missing SCA verdict for ({component}, {cve}); "
+                        "enriched file not uploaded."
+                    )
+
+                fp = verdict.get("false_positive")
+                if not isinstance(fp, bool):
+                    raise RuntimeError(
+                        f"Invalid SCA verdict for ({component}, {cve}); false_positive "
+                        "must be boolean. Enriched file not uploaded."
+                    )
+                reasoning = verdict.get("fp_reasoning")
+                if not isinstance(reasoning, str) or not reasoning.strip():
+                    raise RuntimeError(
+                        f"Missing SCA reasoning for ({component}, {cve}); "
+                        "enriched file not uploaded."
+                    )
+
+                v["affects"] = not fp
+                v["confidence"] = verdict.get("fp_confidence")
+                v["reasoning"] = reasoning
+                v["exploitation_evidence"] = verdict.get("exploitation_evidence")
+
+        # integrity check: enriched must equal original except the verdict fields.
+        def _strip(rep: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            r = copy.deepcopy(rep)
+            for comp in r:
+                for v in comp.get("vulnerabilities") or []:
+                    for k in _SCA_VERDICT_FIELDS:
+                        v.pop(k, None)
+            return r
+
+        if _strip(enriched) != _strip(original):
+            raise RuntimeError(
+                f"Enriched SCA report differs from the original beyond the verdict "
+                f"fields for track {self.track_id}; enriched file not uploaded."
+            )
+
+        self._upload_sca_envelope(enriched, ai_error=None)
+
 
 def get_status(track_id: str) -> Optional[dict[str, Any]]:
     """Return run status + computed progress counts for the status endpoint."""
@@ -346,7 +669,11 @@ def get_status(track_id: str) -> Optional[dict[str, Any]]:
         run = SQLFPAnalysis(db).get(track_id)
         if not run:
             return None
-        findings = SQLFalsePositiveDetection(db).get_by_track(track_id)
+        # Read from the detection table matching the run's scan type.
+        if run.get("scan_type") == "sca":
+            findings = SQLFPScaDetection(db).get_by_track(track_id)
+        else:
+            findings = SQLFalsePositiveDetection(db).get_by_track(track_id)
         analyzed = sum(1 for f in findings if f["false_positive"] is not None)
         false_positives = sum(1 for f in findings if f["false_positive"] is True)
         run["analyzed_count"] = analyzed

@@ -86,10 +86,14 @@ async def lifespan(app: FastAPI):
         from ai_guardian_remediation.storage.db.false_positive_detection import (
             ensure_fp_detection_schema,
         )
+        from ai_guardian_remediation.storage.db.fp_sca_detection import (
+            ensure_fp_sca_detection_schema,
+        )
 
         try:
             ensure_fp_analysis_schema(_db.engine)
             ensure_fp_detection_schema(_db.engine)
+            ensure_fp_sca_detection_schema(_db.engine)
             logger.info("False-positive detection schema ensured")
         except Exception:
             logger.exception("Failed to ensure false-positive detection schema")
