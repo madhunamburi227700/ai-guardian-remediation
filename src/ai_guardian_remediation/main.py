@@ -1,7 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from ai_guardian_remediation.common.scheduler.core import schedule_tasks
@@ -138,6 +139,27 @@ async def lifespan(app: FastAPI):
     close_audit_client()
 # FastAPI app
 app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Return validation errors WITHOUT echoing the request body.
+
+    FastAPI's default handler serialises ``exc.errors()`` verbatim, and each
+    error carries an ``input`` (and sometimes ``ctx``) field holding the raw
+    offending value — for a body error that is the *entire* request payload,
+    which for our endpoints includes secrets (git ``token``, AWS keys). That
+    leaked into the 422 response shown in the UI and into telemetry logs
+    (metrics middleware records the response body). Strip ``input``/``ctx`` so
+    only ``type``/``loc``/``msg`` remain — enough for the client to know which
+    field is wrong, with no payload echoed back.
+    """
+    safe_errors = [
+        {"type": err.get("type"), "loc": err.get("loc"), "msg": err.get("msg")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": safe_errors})
+
 
 if Settings.TELEMETRY_ENABLED:
     add_fastapi_telemetry(app)

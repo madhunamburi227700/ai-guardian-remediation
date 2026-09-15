@@ -25,6 +25,17 @@ class Settings:
     OTEL_ENDPOINT  = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
     OTEL_INTERVAL_MS = int(os.getenv("OTEL_METRIC_EXPORT_INTERVAL", "15000"))
 
+    # Log-scrubbing — extend secret redaction WITHOUT a code change. Values here are
+    # ADDED to the built-in defaults (git tokens, AWS keys, sensitive JSON keys).
+    #   LOG_SCRUB_EXTRA_KEYS:     extra JSON key names whose values get redacted,
+    #                             e.g. "apiKey,x-api-key,private_key"
+    #   LOG_SCRUB_EXTRA_PATTERNS: extra regexes matching token shapes to redact,
+    #                             a JSON array (preferred, handles commas) e.g.
+    #                             ["glpat-[A-Za-z0-9_-]{20,}","xoxb-[0-9A-Za-z-]+"]
+    #                             or a plain comma-separated list.
+    LOG_SCRUB_EXTRA_KEYS = os.getenv("LOG_SCRUB_EXTRA_KEYS", "")
+    LOG_SCRUB_EXTRA_PATTERNS = os.getenv("LOG_SCRUB_EXTRA_PATTERNS", "")
+
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
 print(f"Database enabled: {Settings.DB_ENABLED}")
