@@ -401,6 +401,12 @@ class CSPMRemediationService:
                 team_id=self.team_id,
                 details=self._audit_details(),
             )
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.team_id,
+                Status.FAILED,
+            )
 
         finally:
             yield streamer.emit("done")

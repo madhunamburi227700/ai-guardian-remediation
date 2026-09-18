@@ -61,6 +61,29 @@ def ensure_table_schema(engine, table) -> None:
                 "Failed to add column %s.%s: %s", table.name, column.name, exc
             )
 
+    # Add any indexes defined on the model but missing from the live table.
+    # table.create(checkfirst=True) above is a no-op once the table already
+    # exists, so a newly added Index needs to be applied separately here.
+    try:
+        existing_indexes = {
+            idx["name"] for idx in inspect(engine).get_indexes(table.name)
+        }
+    except Exception as exc:
+        logging.error("Failed to inspect indexes for table %s: %s", table.name, exc)
+        existing_indexes = None
+
+    if existing_indexes is not None:
+        for index in table.indexes:
+            if index.name in existing_indexes:
+                continue
+            try:
+                index.create(bind=engine, checkfirst=True)
+                logging.info("Added missing index %s on %s", index.name, table.name)
+            except Exception as exc:
+                logging.error(
+                    "Failed to add index %s on %s: %s", index.name, table.name, exc
+                )
+
     # Backfill enum values added to the model since the PG type was created.
     for column in table.columns:
         if not isinstance(column.type, SAEnum) or not column.type.name:

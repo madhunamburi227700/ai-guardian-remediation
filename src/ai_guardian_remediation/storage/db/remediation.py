@@ -5,8 +5,9 @@ import uuid
 import logging
 import enum
 
-from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text, Integer, ForeignKey
+from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text, Integer, ForeignKey, Index
 
+from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
 from ai_guardian_remediation.storage.db.vulnerabilities import Vulnerabilities
 from sqlalchemy.sql import func
@@ -19,6 +20,7 @@ class Status(enum.Enum):
     FIX_GENERATED = "FIX_GENERATED"
     PR_RAISED = "PR_RAISED"
     COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
 
 
 class Remediation(Base):
@@ -49,6 +51,19 @@ class Remediation(Base):
     context_type = Column(String)
     started_by = Column(String)
     integrator_account_id = Column(String)
+    provider = Column(String)
+
+    # Backs the history query's `team_id IN (...) ORDER BY updated_at DESC, id DESC`
+    # (see api/history.py) so it can filter and return rows already sorted
+    # instead of a sequential scan followed by an explicit sort.
+    __table_args__ = (
+        Index(
+            "ix_remediations_team_id_updated_at",
+            team_id,
+            updated_at.desc(),
+            id.desc(),
+        ),
+    )
 
 
 class SQLRemediation:
@@ -75,6 +90,7 @@ class SQLRemediation:
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
             is_active=True,
+            provider=settings.REMEDIATION_AGENT,
         )
         try:
             self.session.add(remediation)
@@ -150,6 +166,7 @@ class SQLRemediation:
                 "context_type": remediation.context_type,
                 "started_by": remediation.started_by,
                 "integrator_account_id": remediation.integrator_account_id,
+                "provider": remediation.provider,
             }
         except Exception as e:
             logging.error(f"Failed to get remediation: {str(e)}")
@@ -195,6 +212,7 @@ class SQLRemediation:
                     "context_type": r.context_type,
                     "started_by": r.started_by,
                     "integrator_account_id": r.integrator_account_id,
+                    "provider": r.provider,
                 }
                 for r in remediations
             ]
@@ -234,7 +252,7 @@ def ensure_remediation_schema(engine) -> None:
 
     Additive columns added after the table first shipped (``context_type``,
     ``started_by``, ``tokens_used``, ``agent_name``, ``prompt_id``,
-    ``session_id`` …) are all nullable, so they apply cleanly to a table that
-    already has rows.
+    ``session_id``, ``provider`` …) are all nullable, so they apply cleanly to
+    a table that already has rows.
     """
     ensure_table_schema(engine, Remediation.__table__)
