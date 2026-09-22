@@ -36,6 +36,12 @@ class Settings:
     LOG_SCRUB_EXTRA_KEYS = os.getenv("LOG_SCRUB_EXTRA_KEYS", "")
     LOG_SCRUB_EXTRA_PATTERNS = os.getenv("LOG_SCRUB_EXTRA_PATTERNS", "")
 
+    # SCA false-positive: max seconds to wait for one component's agent analysis.
+    # A stalled tool/model call for a single component no longer hangs the whole
+    # run — it times out, that component is left unanalyzed (retried on rescan),
+    # and the run completes so /status resolves.
+    FP_SCA_COMPONENT_TIMEOUT_S = int(os.getenv("FP_SCA_COMPONENT_TIMEOUT_S", "300"))
+
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
 print(f"Database enabled: {Settings.DB_ENABLED}")

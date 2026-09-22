@@ -9,6 +9,7 @@ Triggered async; progress is polled via the status endpoint.
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import io
 import json
@@ -335,10 +336,27 @@ class FalsePositiveService:
             )
             verdict_by_key: dict[tuple, dict[str, Any]] = {}
             for comp, pend in pending_by_comp:
-                verdicts = await agent.analyze_component(
-                    comp["component"], comp.get("installedVersion"),
-                    comp.get("ecosystem"), pend,
-                )
+                try:
+                    # Per-component timeout: a stalled tool/model call for one
+                    # component must not hang the whole run forever. wait_for cancels
+                    # the coroutine on timeout; analyze_component's `async with
+                    # ClaudeSDKClient(...)` tears the subprocess down on cancel.
+                    verdicts = await asyncio.wait_for(
+                        agent.analyze_component(
+                            comp["component"], comp.get("installedVersion"),
+                            comp.get("ecosystem"), pend,
+                        ),
+                        timeout=settings.FP_SCA_COMPONENT_TIMEOUT_S,
+                    )
+                except asyncio.TimeoutError as exc:
+                    # Convert the hang into a normal failure so the run ends
+                    # (all-or-nothing, same as any other agent error): the outer
+                    # handler writes the file with aiError and marks the run FAILED,
+                    # so /status resolves to 500 instead of hanging in_progress.
+                    raise RuntimeError(
+                        f"SCA FP component {_unwrap(comp['component'])} timed out "
+                        f"after {settings.FP_SCA_COMPONENT_TIMEOUT_S}s"
+                    ) from exc
                 for v in verdicts:
                     verdict_by_key[(comp["component"], v["cve"])] = v
                     sql_det.update_verdict(

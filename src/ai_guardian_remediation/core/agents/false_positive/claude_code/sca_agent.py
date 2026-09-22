@@ -10,6 +10,7 @@ from claude_agent_sdk import (
     AssistantMessage,
     ResultMessage,
     TextBlock,
+    ToolUseBlock,
 )
 
 from ai_guardian_remediation.config import settings
@@ -96,6 +97,8 @@ class ClaudeCodeScaFalsePositiveAgent(ScaFalsePositiveAgent):
     async def _run_claude(self, prompt: str, component: str, purpose: str) -> str:
         text_parts: list[str] = []
         is_error = False
+        result_subtype = None   # e.g. "success", "error_max_turns", "error_during_execution"
+        result_detail = None    # ResultMessage.result — carries the actual error reason
         got_result = False
         async with ClaudeSDKClient(
             options=ClaudeAgentOptions(
@@ -122,13 +125,23 @@ class ClaudeCodeScaFalsePositiveAgent(ScaFalsePositiveAgent):
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             text_parts.append(block.text)
+                        elif isinstance(block, ToolUseBlock):
+                            # Per-step logging (parity with the SAST/CVE agents): a
+                            # component that hangs shows its LAST tool call here
+                            # (e.g. WebSearch/WebFetch) instead of being a black box.
+                            logger.info(
+                                "SCA FP %s for %s: tool_use %s",
+                                purpose, component, getattr(block, "name", "?"),
+                            )
                 elif isinstance(message, ResultMessage):
                     got_result = True
                     is_error = bool(getattr(message, "is_error", False))
+                    result_subtype = getattr(message, "subtype", None)
+                    result_detail = getattr(message, "result", None)
                     logger.info(
-                        "SCA FP %s for %s done: cost=%s turns=%s is_error=%s",
+                        "SCA FP %s for %s done: cost=%s turns=%s is_error=%s subtype=%s",
                         purpose, component, message.total_cost_usd, message.num_turns,
-                        is_error,
+                        is_error, result_subtype,
                     )
 
         text = "".join(text_parts)
@@ -142,13 +155,18 @@ class ClaudeCodeScaFalsePositiveAgent(ScaFalsePositiveAgent):
                 "(stream ended early)"
             )
         if is_error:
+            # Log the ResultMessage's subtype/result — that's where the ACTUAL
+            # reason lives (max-turns, execution error, usage limit, ...); the
+            # assistant text is only the partial transcript, not the error cause.
             logger.error(
-                "SCA FP agent %s errored for %s (model=%s). Output: %s",
-                purpose, component, settings.CLAUDE_CODE_MODEL, text[:500],
+                "SCA FP agent %s errored for %s (model=%s) subtype=%s result=%s. Output: %s",
+                purpose, component, settings.CLAUDE_CODE_MODEL,
+                result_subtype, result_detail, text[:500],
             )
             raise RuntimeError(
                 f"SCA FP agent error during {purpose} for {component} "
-                f"(model={settings.CLAUDE_CODE_MODEL}): {text[:200] or 'no output'}"
+                f"(model={settings.CLAUDE_CODE_MODEL}, subtype={result_subtype}): "
+                f"{result_detail or text[:200] or 'no output'}"
             )
         return text
 
