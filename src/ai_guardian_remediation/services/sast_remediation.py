@@ -227,6 +227,7 @@ class SASTRemediationService:
                 streamer.emit("user", user_message)
 
             if not os.path.exists(self.clone_path):
+                logging.error(f"Could not find cloned directory at {self.clone_path}")
                 raise Exception(
                     f"The cloned directory could not be found for repository {self.git_remote_url}"
                 )
@@ -265,6 +266,12 @@ class SASTRemediationService:
                     team_id=self.team_id,
                     details=self._audit_details(),
                 )
+                await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.team_id,
+                    Status.FAILED,
+                )
             else:
                 diff: str = self.git_manager.calculate_branch_diff(
                     self.git_manager.get_current_branch()
@@ -293,6 +300,12 @@ class SASTRemediationService:
                 track_id=track_id,
                 team_id=self.team_id,
                 details=self._audit_details(),
+            )
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.team_id,
+                Status.FAILED,
             )
 
         finally:
@@ -397,6 +410,12 @@ class SASTRemediationService:
                 track_id=track_id,
                 team_id=self.team_id,
                 details=self._audit_details(),
+            )
+            await self.db_manager.save_remediation(
+                self.remediation_id,
+                self.vulnerability_id,
+                self.team_id,
+                Status.FAILED,
             )
         finally:
             yield streamer.emit("done")

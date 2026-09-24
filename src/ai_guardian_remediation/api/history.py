@@ -40,7 +40,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
             .filter(
                 Remediation.team_id.in_(team_ids),
             )
-            .order_by(Remediation.updated_at.desc())
+            .order_by(Remediation.updated_at.desc(), Remediation.id.desc())
         )
 
         for vulnerability, remediation, scan, project in query.all():
@@ -80,7 +80,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "line_number": details.get("line_no", details.get("line_number")),
                 "package": details.get("package"),
                 "cve_id": details.get("cve_id"),
-                "provider": "claude_code"
+                "provider": remediation.provider,
             }
             history.append({k: v for k, v in entry.items() if v is not None})
     except Exception as exc:
