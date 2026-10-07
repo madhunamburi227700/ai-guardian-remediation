@@ -102,6 +102,15 @@ def create_branch_name_for_cve_remediation(cve_id, package):
     return branch_name
 
 
+# CBOM utils
+def create_branch_name_for_cbom_remediation(asset_name, line_no):
+    characters = string.ascii_letters + string.digits
+    random_string = "".join(random.choice(characters) for _ in range(10))
+    asset_name = sanitize_for_branch_name(asset_name)
+    branch_name = f"fix/crypto-{asset_name}-{line_no}-{random_string}"
+    return branch_name
+
+
 # SAST utils
 def create_branch_name_for_sast_remediation(rule_id, line_no):
     characters = string.ascii_letters + string.digits

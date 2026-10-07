@@ -10,6 +10,7 @@ from ai_guardian_remediation.api import (
     cspm_remediation,
     cve_remediation,
     sast_remediation,
+    cbom_remediation,
     bir_remediation,
     false_positive as false_positive_api,
     feedback,
@@ -169,6 +170,7 @@ else:
 
 app.include_router(sast_remediation.router)
 app.include_router(cve_remediation.router)
+app.include_router(cbom_remediation.router)
 app.include_router(cspm_remediation.router)
 app.include_router(bir_remediation.router)
 app.include_router(false_positive_api.router)
