@@ -2,6 +2,7 @@ import re
 import hashlib
 import logging
 from enum import Enum
+from urllib.parse import urlsplit, parse_qs, unquote
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
@@ -19,22 +20,57 @@ class ModeFix(str, Enum):
 
 
 # Line-number anchor across git sources:
-#   GitHub     …/blob/<branch>/<path>#L68
-#   Bitbucket  …/src/<sha>/<path>#lines-68
-#   Azure DevOps  …?path=/<path>&version=GB<branch>&line=68
+#   GitHub        …/blob/<branch>/<path>#L68
+#   Bitbucket     …/src/<sha>/<path>#lines-68
+#   Azure DevOps  …/_git/<repo>?path=/<path>&version=GB<branch>&line=68
 _LOCATION_LINE_RE = re.compile(r"(?:#(?:lines-|L)?|[?&]line=)(\d+)")
-# Path segment for URL-path styles (GitHub/Bitbucket). Azure carries the path in
-# a `path=` query param instead; those requests should send file_path directly.
-_LOCATION_PATH_RE = re.compile(r"/(?:blob|src|_git)/[^/]+/(.+?)(?:#|$)")
 
 
-def _parse_location(url: str):
-    """Return (file_path, line_no) parsed from a blob URL, either possibly None."""
+def _parse_location(url: str, branch: Optional[str] = None):
+    """Return (file_path, line_no) parsed from a source-code URL.
+
+    GitHub/Bitbucket put <ref>/<path> in the URL path after a blob|src|raw marker.
+    The ref may be a branch (which can contain '/') or a commit sha. When `branch`
+    is supplied we strip it LITERALLY, so slashed branch names (e.g. feat/x,
+    release/1.0) don't leak into the path; otherwise we drop a single-segment ref
+    (a commit sha). Azure DevOps instead carries the file path in a `path=` query
+    parameter, so it is read (and url-decoded) from the query. file_path/line_no
+    sent directly by SSD take precedence (this is the fallback).
+    """
     if not url:
         return None, None
-    pm = _LOCATION_PATH_RE.search(url)
+    parts = urlsplit(url)
     lm = _LOCATION_LINE_RE.search(url)
-    return (pm.group(1) if pm else None), (int(lm.group(1)) if lm else None)
+    line = int(lm.group(1)) if lm else None
+
+    # Azure DevOps: the file path is a `path=` query parameter, not the URL path.
+    if (
+        "_git/" in parts.path
+        or "dev.azure.com" in parts.netloc
+        or "visualstudio.com" in parts.netloc
+    ):
+        q = parse_qs(parts.query)
+        if q.get("path"):
+            return (unquote(q["path"][0]).lstrip("/") or None), line
+
+    # GitHub / Bitbucket — the only path-style hosts we support, so owner/repo are
+    # always the first two path segments and the blob|src|raw marker is always the
+    # third. Index by position rather than searching for the marker, so an owner or
+    # repo literally named "src"/"blob"/"raw" can't be mistaken for it. Decode
+    # percent-escapes so encoded file paths ("My%20F.java") and encoded slashed
+    # branches ("feat%2Fx") resolve against the literal branch strip below.
+    segs = parts.path.lstrip("/").split("/", 3)  # [owner, repo, marker, "<ref>/<path>"]
+    if len(segs) == 4 and segs[2] in ("blob", "src", "raw"):
+        after = unquote(segs[3])  # "<ref>/<file...>"
+        b = (branch or "").strip("/")
+        if b and after.startswith(b + "/"):
+            # Known branch — strip it literally (handles '/' in the branch name).
+            return (after[len(b) + 1:].lstrip("/") or None), line
+        # Fallback: ref is a single segment (e.g. a commit sha).
+        seg = after.split("/", 1)
+        if len(seg) == 2:
+            return (seg[1] or None), line
+    return None, line
 
 
 class CBOMFixRequest(BaseModel):
@@ -116,7 +152,7 @@ class CBOMFixRequest(BaseModel):
         # file_path/line_no, so a CBOM request arrives with "" and 0).
         primary = self.location[0] if self.location else None
         if primary:
-            fp, ln = _parse_location(primary)
+            fp, ln = _parse_location(primary, self.branch)
             if not self.line_no:
                 self.line_no = ln
             if not self.file_path:
@@ -152,7 +188,7 @@ class CBOMFixRequest(BaseModel):
         urls = list(self.location) if self.location else []
         sites = []
         for u in urls:
-            fp, ln = _parse_location(u)
+            fp, ln = _parse_location(u, self.branch)
             if fp:
                 sites.append(f"{fp}:{ln if ln else '?'}")
         # Ensure the resolved primary is present even if only file_path/line_no came in.

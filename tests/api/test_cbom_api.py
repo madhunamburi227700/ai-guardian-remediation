@@ -164,3 +164,57 @@ class TestLocationParsing:
         from ai_guardian_remediation.api.cbom_remediation import _parse_location
         path, _ = _parse_location(url)
         assert path == "src/a/F.java"
+
+    @pytest.mark.parametrize("branch,url", [
+        ("main",            "https://github.com/O/R/blob/main/src/a/F.java#L68"),
+        ("feat/x",          "https://github.com/O/R/blob/feat/x/src/a/F.java#L68"),
+        ("release/2026.10", "https://github.com/O/R/blob/release/2026.10/src/a/F.java#L68"),
+        ("bug_fix-123",     "https://github.com/O/R/blob/bug_fix-123/src/a/F.java#L68"),
+    ])
+    def test_branch_with_slash_does_not_leak_into_path(self, branch, url):
+        """The known branch is stripped literally, so slashed branch names
+        (feat/x, release/2026.10) don't leak into the parsed file_path."""
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, _ = _parse_location(url, branch)
+        assert path == "src/a/F.java", f"branch={branch}: got {path}"
+
+    def test_bitbucket_commit_sha_ref_still_parses(self):
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, _ = _parse_location(
+            "https://bitbucket.org/O/R/src/abc123/src/a/F.java#lines-68", "main")
+        assert path == "src/a/F.java"
+
+    def test_azure_path_from_query_param(self):
+        """Azure carries the file path in ?path=, not the URL path; no query junk."""
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, line = _parse_location(
+            "https://dev.azure.com/O/Proj/_git/R?path=/src/a/F.java&version=GBmain&line=68",
+            "main")
+        assert path == "src/a/F.java"
+        assert line == 68
+
+    def test_percent_encoded_path_is_decoded(self):
+        """urlsplit leaves %20 intact; the file path must be url-decoded."""
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, _ = _parse_location(
+            "https://github.com/O/R/blob/main/src/a/My%20F.java#L68", "main")
+        assert path == "src/a/My F.java"
+
+    def test_bitbucket_percent_encoded_slashed_branch_stripped(self):
+        """Bitbucket encodes a slashed branch as feat%2Fx; after decoding it must
+        match the literal branch strip (not fall through to the sha fallback)."""
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, _ = _parse_location(
+            "https://bitbucket.org/O/R/src/feat%2Fx/src/a/F.java#lines-68", "feat/x")
+        assert path == "src/a/F.java"
+
+    @pytest.mark.parametrize("url", [
+        "https://github.com/O/src/blob/main/lib/F.java#L68",   # repo named "src"
+        "https://github.com/blob/R/blob/main/lib/F.java#L68",  # owner named "blob"
+    ])
+    def test_owner_or_repo_named_like_marker_not_mismatched(self, url):
+        """The marker is the third path segment by position, so an owner/repo
+        literally named src/blob/raw can't be matched ahead of the real marker."""
+        from ai_guardian_remediation.api.cbom_remediation import _parse_location
+        path, _ = _parse_location(url, "main")
+        assert path == "lib/F.java"
