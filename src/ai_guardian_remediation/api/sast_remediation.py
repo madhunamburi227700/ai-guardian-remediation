@@ -103,7 +103,7 @@ async def fix_sast_remediation(
                 )
             case ModeFix.apply:
                 return StreamingResponse(
-                    service.process_approval(), media_type="text/event-stream"
+                    service.process_approval(session_id=input.session_id), media_type="text/event-stream"
                 )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

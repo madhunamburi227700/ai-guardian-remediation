@@ -15,6 +15,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/history", tags=["history"])
 
 
+def _detail_fields(details: dict, entry: dict) -> dict:
+    """Return the fields this remediation type stored in vulnerability_details.
+
+    Each remediation type (SAST, CVE, CSPM, BIR, CBOM) saves its own keys, so
+    the history entry carries exactly those keys, null values included.
+    ``line_no`` is returned as ``line_number``, the name the UI reads. Keys
+    already in the entry are not overwritten.
+    """
+    fields = {}
+    for key, value in details.items():
+        if key == "line_no":
+            key = "line_number"
+        if key not in entry:
+            fields[key] = value
+    return fields
+
+
 @router.get("/v1/remediations")
 async def get_remediation_history(team_id: str) -> List[dict]:
     from ai_guardian_remediation.storage.db.db import Session
@@ -72,17 +89,11 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "integrator_account_id": remediation.integrator_account_id,
                 "start_time": remediation.created_at,
                 "pr_link": remediation.pr_link,
-                "platform": details.get("platform"),
-                "organization": details.get("organization"),
-                "repository": details.get("repository"),
-                "branch": details.get("branch"),
-                "file_path": details.get("file_path"),
-                "line_number": details.get("line_no", details.get("line_number")),
-                "package": details.get("package"),
-                "cve_id": details.get("cve_id"),
+                "agent_name": remediation.agent_name,
                 "provider": remediation.provider,
             }
-            history.append({k: v for k, v in entry.items() if v is not None})
+            entry.update(_detail_fields(details, entry))
+            history.append(entry)
     except Exception as exc:
         logger.error("Failed to fetch remediation history: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))

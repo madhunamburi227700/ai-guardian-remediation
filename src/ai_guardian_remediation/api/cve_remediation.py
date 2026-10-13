@@ -150,7 +150,7 @@ async def fix(
 
             case ModeFix.apply:
                 return StreamingResponse(
-                    remediation_service.apply_fix(),
+                    remediation_service.apply_fix(session_id=input.session_id),
                     media_type="text/event-stream",
                 )
 
@@ -210,7 +210,7 @@ async def fix_bulk(
 
             case ModeFix.apply:
                 return StreamingResponse(
-                    remediation_service.apply_fix(),
+                    remediation_service.apply_fix(session_id=input.session_id),
                     media_type="text/event-stream",
                 )
 

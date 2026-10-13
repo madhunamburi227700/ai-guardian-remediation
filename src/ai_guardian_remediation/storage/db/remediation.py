@@ -172,23 +172,43 @@ class SQLRemediation:
             logging.error(f"Failed to get remediation: {str(e)}")
             return None
 
-    def get_remediations_by_vulnerability_id(self, vulnerability_id: str) -> list[dict]:
+    def get_remediation_by_session_id(self, session_id: str) -> Optional[dict]:
+        """Look up the most recently updated remediation for a Claude Code session."""
+        try:
+            remediation = (
+                self.session.query(Remediation)
+                .filter(Remediation.session_id == session_id)
+                .order_by(Remediation.updated_at.desc())
+                .first()
+            )
+            if not remediation:
+                return None
+            return self.get_remediation_by_id(remediation.id)
+        except Exception as e:
+            logging.error(f"Failed to get remediation by session: {str(e)}")
+            return None
+
+    def get_remediations_by_vulnerability_id(
+        self, vulnerability_id: str, team_id: Optional[str] = None
+    ) -> list[dict]:
         """Look up remediations by the finding id.
 
         ``remediations.vulnerability_id`` is the surrogate ``vulnerabilities.id``,
         so this resolves the finding id through the ``vulnerabilities`` table.
+        When ``team_id`` is given, only that team's remediations are returned.
         """
         try:
-            remediations = (
+            query = (
                 self.session.query(Remediation)
                 .join(
                     Vulnerabilities,
                     Vulnerabilities.id == Remediation.vulnerability_id,
                 )
                 .filter(Vulnerabilities.vulnerability_id == vulnerability_id)
-                .order_by(Remediation.created_at.desc())
-                .all()
             )
+            if team_id:
+                query = query.filter(Remediation.team_id == team_id)
+            remediations = query.order_by(Remediation.created_at.desc()).all()
             if not remediations:
                 return []
 
