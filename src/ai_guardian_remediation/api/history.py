@@ -15,6 +15,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/history", tags=["history"])
 
 
+# Remediation types whose requests may not carry a scan type; history falls
+# back to the agent that ran the remediation.
+_AGENT_SCAN_TYPES = {"CSPM", "BIR"}
+
+
+def _scan_type(vulnerability, remediation):
+    if vulnerability.type is None and remediation.agent_name in _AGENT_SCAN_TYPES:
+        return remediation.agent_name
+    return vulnerability.type
+
+
 def _detail_fields(details: dict, entry: dict) -> dict:
     """Return the fields this remediation type stored in vulnerability_details.
 
@@ -76,7 +87,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "project_id": project_id,
                 "vulnerability_id": vulnerability.vulnerability_id,
                 "scan_id": vulnerability.scan_id,
-                "scan_type": vulnerability.type,
+                "scan_type": _scan_type(vulnerability, remediation),
                 "rule_name": vulnerability.rule_name,
                 "rule_message": vulnerability.rule_message,
                 "vulnerability_description": vulnerability.vulnerability_description,

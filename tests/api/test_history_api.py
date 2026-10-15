@@ -213,3 +213,43 @@ class TestHistoryFields:
         [entry] = _get_history()
 
         assert set(entry) == COMMON_FIELDS
+
+
+class TestHistoryScanType:
+    @pytest.mark.parametrize("agent_name", ["CSPM", "BIR"])
+    def test_null_scan_type_falls_back_to_agent_name(self, history_rows, agent_name):
+        history_rows.append((
+            _vulnerability({}, type=None),
+            _remediation(agent_name=agent_name),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert entry["scan_type"] == agent_name
+
+    def test_stored_scan_type_is_kept(self, history_rows):
+        history_rows.append((
+            _vulnerability({}, type="CLOUD"),
+            _remediation(agent_name="CSPM"),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert entry["scan_type"] == "CLOUD"
+
+    @pytest.mark.parametrize("agent_name", ["SAST", "CVE", "CBOM", None])
+    def test_other_types_keep_null_scan_type(self, history_rows, agent_name):
+        history_rows.append((
+            _vulnerability({}, type=None),
+            _remediation(agent_name=agent_name),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert entry["scan_type"] is None

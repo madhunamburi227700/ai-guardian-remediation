@@ -196,6 +196,7 @@ class CVERemediationService:
                     context_type=self.context_type,
                     started_by=self.started_by,
                     integrator_account_id=self.integrator_account_id,
+                    agent_name="CVE",
                 )
 
                 yield streamer.emit(

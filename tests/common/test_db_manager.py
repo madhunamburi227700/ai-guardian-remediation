@@ -55,6 +55,7 @@ class TestDatabaseManagerSaveRemediation:
         sql_rem.create_remediation.assert_called_once_with(
             id=None, vulnerability_id="vuln-1", team_id="hub-1",
             context_type=None, started_by=None, integrator_account_id=None,
+            agent_name=None,
         )
 
     @pytest.mark.asyncio
@@ -64,13 +65,13 @@ class TestDatabaseManagerSaveRemediation:
         await mgr.save_remediation(
             None, "vuln-1", "team-1", Status.STARTED,
             context_type="cloud", started_by="alice@example.com",
-            integrator_account_id="integrator-1",
+            integrator_account_id="integrator-1", agent_name="CSPM",
         )
 
         sql_rem.create_remediation.assert_called_once_with(
             id=None, vulnerability_id="vuln-1", team_id="team-1",
             context_type="cloud", started_by="alice@example.com",
-            integrator_account_id="integrator-1",
+            integrator_account_id="integrator-1", agent_name="CSPM",
         )
 
     @pytest.mark.asyncio
@@ -232,6 +233,7 @@ class TestDatabaseManagerSaveRemediation:
         sql_rem.create_remediation.assert_called_once_with(
             id=None, vulnerability_id="vrow-42", team_id="team-1",
             context_type=None, started_by=None, integrator_account_id=None,
+            agent_name=None,
         )
 
 

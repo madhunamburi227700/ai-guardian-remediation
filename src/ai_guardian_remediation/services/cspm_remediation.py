@@ -269,6 +269,7 @@ class CSPMRemediationService:
                     context_type=self.context_type,
                     started_by=self.started_by,
                     integrator_account_id=self.integrator_account_id,
+                    agent_name="CSPM",
                 )
 
                 # ── Code flow: clone repo ─────────────────────────────────────────
@@ -326,6 +327,9 @@ class CSPMRemediationService:
                     except Exception as e:
                         logger.warning("Direct blast-radius fetch failed: %s", e)
                         yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
+
+            if user_message and message_type == "followup":
+                streamer.emit("user", user_message)
 
             agent = get_cspm_agent(
                 provider=settings.REMEDIATION_AGENT,

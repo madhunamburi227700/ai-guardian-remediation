@@ -67,6 +67,8 @@ async def test_start_saves_session_as_soon_as_it_starts(make_service):
     assert statuses[1] is None
     assert calls[1].args[4] == {"session_id": "sess-1"}
     assert Status.FIX_PENDING in statuses
+    # The agent name is written when the row is created, not only at the end.
+    assert calls[0].kwargs["agent_name"] == "SAST"
 
 
 @pytest.mark.asyncio

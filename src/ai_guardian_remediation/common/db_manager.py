@@ -107,6 +107,7 @@ class DatabaseManager:
         context_type: str = None,
         started_by: str = None,
         integrator_account_id: str = None,
+        agent_name: str = None,
     ) -> Optional[str]:
         if extra_fields is None:
             extra_fields = {}
@@ -139,6 +140,7 @@ class DatabaseManager:
                 context_type=context_type,
                 started_by=started_by,
                 integrator_account_id=integrator_account_id,
+                agent_name=agent_name,
             )
             return self._row_id
 

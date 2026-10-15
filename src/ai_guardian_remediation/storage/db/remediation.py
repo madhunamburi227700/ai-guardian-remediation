@@ -78,6 +78,7 @@ class SQLRemediation:
         context_type: str = None,
         started_by: str = None,
         integrator_account_id: str = None,
+        agent_name: str = None,
     ) -> str:
         remediation = Remediation(
             id=id or str(uuid.uuid4()),
@@ -86,6 +87,7 @@ class SQLRemediation:
             context_type=context_type,
             started_by=started_by,
             integrator_account_id=integrator_account_id,
+            agent_name=agent_name,
             status=Status.STARTED,
             created_at=datetime.now(timezone.utc),
             updated_at=datetime.now(timezone.utc),
