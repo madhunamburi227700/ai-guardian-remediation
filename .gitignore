@@ -44,8 +44,17 @@ Thumbs.db
 *.log
 *.tmp
 
-# VS Code
+# IDEs / editors
 .vscode/
+.idea/
+*.iml
+.fleet/
+.zed/
+*~
+
+# Local work, not checked in
+.ai/
+.work/
 
 #App specific
 clone-tmp/
