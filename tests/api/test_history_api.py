@@ -241,7 +241,19 @@ class TestHistoryScanType:
 
         assert entry["scan_type"] == "CLOUD"
 
-    @pytest.mark.parametrize("agent_name", ["SAST", "CVE", "CBOM", None])
+    def test_null_cve_scan_type_is_vulnerability_analysis(self, history_rows):
+        history_rows.append((
+            _vulnerability({"cve_id": "CVE-1, CVE-2"}, type=None),
+            _remediation(agent_name="CVE"),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert entry["scan_type"] == "Vulnerability Analysis"
+
+    @pytest.mark.parametrize("agent_name", ["SAST", "CBOM", "CVE-NLI", None])
     def test_other_types_keep_null_scan_type(self, history_rows, agent_name):
         history_rows.append((
             _vulnerability({}, type=None),

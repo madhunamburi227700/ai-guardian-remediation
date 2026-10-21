@@ -15,14 +15,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/history", tags=["history"])
 
 
-# Remediation types whose requests may not carry a scan type; history falls
-# back to the agent that ran the remediation.
-_AGENT_SCAN_TYPES = {"CSPM", "BIR"}
+# Scan type for remediations whose requests may not carry one, by the agent
+# that ran the remediation. Bulk CVE fixes use the same scan type as single
+# CVE fixes.
+_AGENT_SCAN_TYPES = {
+    "CSPM": "CSPM",
+    "BIR": "BIR",
+    "CVE": "Vulnerability Analysis",
+}
 
 
 def _scan_type(vulnerability, remediation):
-    if vulnerability.type is None and remediation.agent_name in _AGENT_SCAN_TYPES:
-        return remediation.agent_name
+    if vulnerability.type is None:
+        return _AGENT_SCAN_TYPES.get(remediation.agent_name)
     return vulnerability.type
 
 
