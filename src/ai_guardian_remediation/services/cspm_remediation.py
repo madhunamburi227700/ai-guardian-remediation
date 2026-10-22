@@ -211,6 +211,7 @@ class CSPMRemediationService:
         failure_reason = None
         total_tokens = 0
         claude_session_id = session_id
+        self.db_manager.bind_session(session_id)
 
         try:
             # ── Fetch infrastructure context ──────────────────────────────────
@@ -268,6 +269,7 @@ class CSPMRemediationService:
                     context_type=self.context_type,
                     started_by=self.started_by,
                     integrator_account_id=self.integrator_account_id,
+                    agent_name="CSPM",
                 )
 
                 # ── Code flow: clone repo ─────────────────────────────────────────
@@ -326,6 +328,9 @@ class CSPMRemediationService:
                         logger.warning("Direct blast-radius fetch failed: %s", e)
                         yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
 
+            if user_message and message_type == "followup":
+                streamer.emit("user", user_message)
+
             agent = get_cspm_agent(
                 provider=settings.REMEDIATION_AGENT,
                 clone_path=self.clone_path,
@@ -347,6 +352,20 @@ class CSPMRemediationService:
                 user_message=user_message,
             ):
                 yield streamer.emit(raw_data=data)
+
+                # Save the Claude Code session on the row as soon as it starts, so
+                # follow-ups and approvals can find this remediation by session.
+                if isinstance(data, dict) and data.get("type") == "system":
+                    new_session_id = (data.get("data") or {}).get("session_id")
+                    if new_session_id and new_session_id != claude_session_id:
+                        claude_session_id = new_session_id
+                        await self.db_manager.save_remediation(
+                            self.remediation_id,
+                            self.vulnerability_id,
+                            self.team_id,
+                            None,
+                            {"session_id": claude_session_id},
+                        )
 
                 if data.get("type") == "content":
                     logger.info(f"[CSPM Agent]\n{data.get('content', '')}")

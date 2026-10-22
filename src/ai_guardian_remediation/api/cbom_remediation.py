@@ -287,7 +287,7 @@ async def fix_cbom_remediation(
                 )
             case ModeFix.apply:
                 return StreamingResponse(
-                    service.process_approval(), media_type="text/event-stream"
+                    service.process_approval(session_id=input.session_id), media_type="text/event-stream"
                 )
     except HTTPException:
         raise

@@ -15,6 +15,73 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/history", tags=["history"])
 
 
+# Scan type for remediations whose requests may not carry one, by the agent
+# that ran the remediation. Bulk CVE fixes use the same scan type as single
+# CVE fixes.
+_AGENT_SCAN_TYPES = {
+    "CSPM": "CSPM",
+    "BIR": "BIR",
+    "CVE": "Vulnerability Analysis",
+}
+
+
+def _scan_type(vulnerability, remediation):
+    if vulnerability.type is None:
+        return _AGENT_SCAN_TYPES.get(remediation.agent_name)
+    return vulnerability.type
+
+
+# vulnerability_details keys returned in the history, mapped to the name the
+# UI reads. Each remediation type stores its own subset of these; any other
+# stored key is left out so it is never exposed.
+_DETAIL_FIELDS = {
+    # Source location (SAST, CSPM, CBOM, CVE)
+    "rule": "rule",
+    "file_path": "file_path",
+    "line_no": "line_number",
+    "platform": "platform",
+    "organization": "organization",
+    "repository": "repository",
+    "branch": "branch",
+    # CVE
+    "cve_id": "cve_id",
+    "package": "package",
+    # CSPM
+    "artifact_sha": "artifact_sha",
+    "commit_sha": "commit_sha",
+    "cloud_provider": "cloud_provider",
+    # CBOM
+    "asset_name": "asset_name",
+    "asset_type": "asset_type",
+    "primitive": "primitive",
+    "algorithm_context": "algorithm_context",
+    "target_algorithm": "target_algorithm",
+    # BIR
+    "component": "component",
+    "version": "version",
+    "purl": "purl",
+    "category": "category",
+    "in_dockerfile": "in_dockerfile",
+    "line_number": "line_number",
+    "docker_instruction": "docker_instruction",
+    "vulnerabilities": "vulnerabilities",
+}
+
+
+def _detail_fields(details: dict) -> dict:
+    """Return the allowed fields this remediation type stored in vulnerability_details.
+
+    Only keys listed in ``_DETAIL_FIELDS`` are returned, under their UI name.
+    Keys the remediation stored are returned even when null; keys it did not
+    store are left out.
+    """
+    return {
+        name: details[key]
+        for key, name in _DETAIL_FIELDS.items()
+        if key in details
+    }
+
+
 @router.get("/v1/remediations")
 async def get_remediation_history(team_id: str) -> List[dict]:
     from ai_guardian_remediation.storage.db.db import Session
@@ -59,7 +126,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "project_id": project_id,
                 "vulnerability_id": vulnerability.vulnerability_id,
                 "scan_id": vulnerability.scan_id,
-                "scan_type": vulnerability.type,
+                "scan_type": _scan_type(vulnerability, remediation),
                 "rule_name": vulnerability.rule_name,
                 "rule_message": vulnerability.rule_message,
                 "vulnerability_description": vulnerability.vulnerability_description,
@@ -72,17 +139,11 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "integrator_account_id": remediation.integrator_account_id,
                 "start_time": remediation.created_at,
                 "pr_link": remediation.pr_link,
-                "platform": details.get("platform"),
-                "organization": details.get("organization"),
-                "repository": details.get("repository"),
-                "branch": details.get("branch"),
-                "file_path": details.get("file_path"),
-                "line_number": details.get("line_no", details.get("line_number")),
-                "package": details.get("package"),
-                "cve_id": details.get("cve_id"),
+                "agent_name": remediation.agent_name,
                 "provider": remediation.provider,
             }
-            history.append({k: v for k, v in entry.items() if v is not None})
+            entry.update(_detail_fields(details))
+            history.append(entry)
     except Exception as exc:
         logger.error("Failed to fetch remediation history: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))

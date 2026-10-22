@@ -10,6 +10,9 @@ from ai_guardian_remediation.storage.db.projects import SQLProjects
 
 
 class NoOpDatabaseManager:
+    def bind_session(self, session_id: Optional[str]) -> None:
+        pass
+
     async def save_remediation(self, remediation_id: str = None, *args, **kwargs) -> Optional[str]:
         return remediation_id
 
@@ -18,11 +21,30 @@ class NoOpDatabaseManager:
 
 
 class DatabaseManager:
+    """Writes one request's remediation to the database.
+
+    A service creates one DatabaseManager per request. ``start_generate``
+    creates a new remediations row with a server-generated id; follow-ups and
+    approvals find their row by the Claude Code ``session_id`` the UI sends
+    back. The row is cached so every save in the request updates the same one.
+    """
+
     def __init__(self, db_session: Session):
         self.remediation = SQLRemediation(db_session)
         self.vulnerability = SQLVulnerabilities(db_session)
         self.scan = SQLScans(db_session)
         self.project = SQLProjects(db_session)
+        # remediations.id this request writes to, once created or found.
+        self._row_id: Optional[str] = None
+        # True once this request tried to create a row, so a failed create
+        # never falls through to updating some other row.
+        self._started = False
+        # Claude Code session the request belongs to.
+        self._session_id: Optional[str] = None
+
+    def bind_session(self, session_id: Optional[str]) -> None:
+        """Record the session a follow-up or approval request resumes."""
+        self._session_id = session_id or None
 
     async def _update_remediation(
         self,
@@ -42,6 +64,39 @@ class DatabaseManager:
             update_data=update_data,
         )
 
+    def _find_row(
+        self,
+        remediation_id: Optional[str],
+        vulnerability_id: str,
+        team_id: Optional[str],
+        session_id: Optional[str],
+    ) -> Optional[str]:
+        if self._row_id:
+            return self._row_id
+        if self._started:
+            return None
+
+        # Session ids are Claude Code UUIDs, unique per remediation run.
+        if session_id:
+            row = self.remediation.get_remediation_by_session_id(session_id)
+            if row:
+                return row["id"]
+
+        # Rows created before session lookup used the client-supplied id.
+        if remediation_id and self.remediation.get_remediation_by_id(remediation_id):
+            return remediation_id
+
+        # Older clients send neither: fall back to the team's most recent
+        # remediation of this finding.
+        if not session_id and not remediation_id:
+            db_data = self.remediation.get_remediations_by_vulnerability_id(
+                vulnerability_id, team_id=team_id
+            )
+            if db_data:
+                return db_data[0]["id"]
+
+        return None
+
     async def save_remediation(
         self,
         remediation_id: str,
@@ -52,6 +107,7 @@ class DatabaseManager:
         context_type: str = None,
         started_by: str = None,
         integrator_account_id: str = None,
+        agent_name: str = None,
     ) -> Optional[str]:
         if extra_fields is None:
             extra_fields = {}
@@ -60,63 +116,53 @@ class DatabaseManager:
             logging.error("Vulnerability ID is not defined skipping DB op.")
             return remediation_id
 
-        # remediations.vulnerability_id is a foreign key into vulnerabilities.id
-        # (the surrogate primary key), so a new remediation row resolves the
-        # finding id to the vulnerabilities row saved just before it.
         if status == Status.STARTED:
+            # A new remediation attempt always gets its own row with a
+            # server-generated id. The client id is not unique per run (CSPM
+            # sends the cloud resource id), so it is never used as the key.
+            self._started = True
+
+            # remediations.vulnerability_id is a foreign key into
+            # vulnerabilities.id (the surrogate primary key), so a new row
+            # resolves the finding id to the vulnerabilities row saved just
+            # before it.
             vulnerability_row_id = self.vulnerability.get_latest_id(vulnerability_id)
             if not vulnerability_row_id:
                 logging.error(
                     f"No vulnerabilities row for {vulnerability_id}; skipping remediation DB op."
                 )
-                return remediation_id
-            vulnerability_id = vulnerability_row_id
+                return None
 
-        # If remediation id is provided, proceed using the id
-        if remediation_id:
-            if status == Status.STARTED:
-                self.remediation.create_remediation(
-                    id=remediation_id,
-                    vulnerability_id=vulnerability_id,
-                    team_id=team_id,
-                    context_type=context_type,
-                    started_by=started_by,
-                    integrator_account_id=integrator_account_id,
-                )
-            else:
-                if not self.remediation.get_remediation_by_id(remediation_id):
-                    logging.error(f"Remediation with id {remediation_id} not found skipping DB op.")
-                    return remediation_id
+            self._row_id = self.remediation.create_remediation(
+                id=None,
+                vulnerability_id=vulnerability_row_id,
+                team_id=team_id,
+                context_type=context_type,
+                started_by=started_by,
+                integrator_account_id=integrator_account_id,
+                agent_name=agent_name,
+            )
+            return self._row_id
 
-                await self._update_remediation(remediation_id, status, extra_fields)
+        new_session_id = extra_fields.get("session_id")
+        row_id = self._find_row(
+            remediation_id,
+            vulnerability_id,
+            team_id,
+            self._session_id or new_session_id,
+        )
+        if new_session_id:
+            self._session_id = new_session_id
+        if not row_id:
+            logging.error(
+                f"No remediation found for session {self._session_id}, id {remediation_id} "
+                f"or vulnerability {vulnerability_id}; skipping DB op."
+            )
             return remediation_id
-        else:
-            if status == Status.STARTED:
-                # A new remediation attempt always gets its own row, even if
-                # this vulnerability already has prior remediation attempts.
-                return self.remediation.create_remediation(
-                    id=None,
-                    vulnerability_id=vulnerability_id,
-                    team_id=team_id,
-                    context_type=context_type,
-                    started_by=started_by,
-                    integrator_account_id=integrator_account_id,
-                )
-            else:
-                # Progress update for a remediation started without an explicit
-                # id — fall back to the most recently created row for this
-                # vulnerability.
-                db_data = self.remediation.get_remediations_by_vulnerability_id(
-                    vulnerability_id
-                )
-                if not len(db_data):
-                    logging.error(
-                        f"Remediation with vulnerability id {vulnerability_id} not found."
-                    )
-                    return None
-                most_recent_id = db_data[0]["id"]
-                await self._update_remediation(most_recent_id, status, extra_fields)
-                return most_recent_id
+
+        self._row_id = row_id
+        await self._update_remediation(row_id, status, extra_fields)
+        return row_id
 
     async def save_vulnerability(
         self,
@@ -134,6 +180,11 @@ class DatabaseManager:
         if not vulnerability_id:
             logging.error("Vulnerability ID is not defined skipping vulnerabilities DB op.")
             return
+
+        # Cloud (CSPM) findings have no project and arrive with project_id "".
+        # Store NULL instead so scans.project_id doesn't reference a missing
+        # projects row.
+        project_id = project_id or None
 
         # Insert parents first so the vulnerabilities.scan_id ->
         # scans.scan_id -> projects.project_id foreign keys resolve.

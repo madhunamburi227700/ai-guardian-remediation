@@ -152,6 +152,7 @@ class SASTRemediationService:
         failure_reason = None
         total_tokens = 0
         claude_session_id = session_id
+        self.db_manager.bind_session(session_id)
 
         try:
             if message_type == "start_generate":
@@ -197,6 +198,7 @@ class SASTRemediationService:
                     context_type=self.context_type,
                     started_by=self.started_by,
                     integrator_account_id=self.integrator_account_id,
+                    agent_name="SAST",
                 )
 
                 yield streamer.emit(
@@ -236,6 +238,20 @@ class SASTRemediationService:
                 session_id, message_type, user_message
             ):
                 yield streamer.emit(raw_data=data)
+
+                # Save the Claude Code session on the row as soon as it starts, so
+                # follow-ups and approvals can find this remediation by session.
+                if isinstance(data, dict) and data.get("type") == "system":
+                    new_session_id = (data.get("data") or {}).get("session_id")
+                    if new_session_id and new_session_id != claude_session_id:
+                        claude_session_id = new_session_id
+                        await self.db_manager.save_remediation(
+                            self.remediation_id,
+                            self.vulnerability_id,
+                            self.team_id,
+                            None,
+                            {"session_id": claude_session_id},
+                        )
 
                 # Check if the agent reported an error in its output
                 # Detect a Claude Code failure (token/usage limit, etc.) purely
@@ -323,7 +339,8 @@ class SASTRemediationService:
                 },
             )
 
-    async def process_approval(self):
+    async def process_approval(self, session_id: str = None):
+        self.db_manager.bind_session(session_id)
         streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
 
