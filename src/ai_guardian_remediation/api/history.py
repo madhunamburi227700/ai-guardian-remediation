@@ -31,21 +31,55 @@ def _scan_type(vulnerability, remediation):
     return vulnerability.type
 
 
-def _detail_fields(details: dict, entry: dict) -> dict:
-    """Return the fields this remediation type stored in vulnerability_details.
+# vulnerability_details keys returned in the history, mapped to the name the
+# UI reads. Each remediation type stores its own subset of these; any other
+# stored key is left out so it is never exposed.
+_DETAIL_FIELDS = {
+    # Source location (SAST, CSPM, CBOM, CVE)
+    "rule": "rule",
+    "file_path": "file_path",
+    "line_no": "line_number",
+    "platform": "platform",
+    "organization": "organization",
+    "repository": "repository",
+    "branch": "branch",
+    # CVE
+    "cve_id": "cve_id",
+    "package": "package",
+    # CSPM
+    "artifact_sha": "artifact_sha",
+    "commit_sha": "commit_sha",
+    "cloud_provider": "cloud_provider",
+    # CBOM
+    "asset_name": "asset_name",
+    "asset_type": "asset_type",
+    "primitive": "primitive",
+    "algorithm_context": "algorithm_context",
+    "target_algorithm": "target_algorithm",
+    # BIR
+    "component": "component",
+    "version": "version",
+    "purl": "purl",
+    "category": "category",
+    "in_dockerfile": "in_dockerfile",
+    "line_number": "line_number",
+    "docker_instruction": "docker_instruction",
+    "vulnerabilities": "vulnerabilities",
+}
 
-    Each remediation type (SAST, CVE, CSPM, BIR, CBOM) saves its own keys, so
-    the history entry carries exactly those keys, null values included.
-    ``line_no`` is returned as ``line_number``, the name the UI reads. Keys
-    already in the entry are not overwritten.
+
+def _detail_fields(details: dict) -> dict:
+    """Return the allowed fields this remediation type stored in vulnerability_details.
+
+    Only keys listed in ``_DETAIL_FIELDS`` are returned, under their UI name.
+    Keys the remediation stored are returned even when null; keys it did not
+    store are left out.
     """
-    fields = {}
-    for key, value in details.items():
-        if key == "line_no":
-            key = "line_number"
-        if key not in entry:
-            fields[key] = value
-    return fields
+    return {
+        name: details[key]
+        for key, name in _DETAIL_FIELDS.items()
+        if key in details
+    }
 
 
 @router.get("/v1/remediations")
@@ -108,7 +142,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "agent_name": remediation.agent_name,
                 "provider": remediation.provider,
             }
-            entry.update(_detail_fields(details, entry))
+            entry.update(_detail_fields(details))
             history.append(entry)
     except Exception as exc:
         logger.error("Failed to fetch remediation history: %s", exc)

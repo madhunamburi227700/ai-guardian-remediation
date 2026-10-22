@@ -191,6 +191,46 @@ class TestHistoryFields:
         assert entry["repository"] is None
         assert entry["line_number"] is None
 
+    def test_bir_returns_its_detail_fields(self, history_rows):
+        details = {
+            "component": "openssl",
+            "version": "3.0.1",
+            "purl": "pkg:deb/debian/openssl@3.0.1",
+            "category": "os",
+            "in_dockerfile": True,
+            "line_number": 7,
+            "docker_instruction": "RUN apt-get install openssl",
+            "vulnerabilities": [{"id": "CVE-2024-1234"}],
+        }
+        history_rows.append((
+            _vulnerability(details, type=None),
+            _remediation(agent_name="BIR"),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert set(entry) == COMMON_FIELDS | set(details)
+        assert entry["line_number"] == 7
+        assert entry["vulnerabilities"] == [{"id": "CVE-2024-1234"}]
+
+    def test_unlisted_detail_keys_are_not_returned(self, history_rows):
+        history_rows.append((
+            _vulnerability({
+                "cve_id": "CVE-2024-1234",
+                "token": "secret",
+                "internal_notes": "not for the UI",
+            }),
+            _remediation(),
+            None,
+            None,
+        ))
+
+        [entry] = _get_history()
+
+        assert set(entry) == COMMON_FIELDS | {"cve_id"}
+
     def test_detail_keys_do_not_overwrite_common_fields(self, history_rows):
         history_rows.append((
             _vulnerability(
