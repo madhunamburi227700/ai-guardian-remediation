@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -148,10 +149,24 @@ class CspmMcpClient:
 
     def _get(self, path: str, query: Dict[str, str]) -> Dict[str, Any]:
         url = f"{self._base_url}{path}"
+        started = time.monotonic()
+
+        def call_fields(outcome: str, status=None) -> dict:
+            return {
+                "provider": "cspm_mcp",
+                "method": "GET",
+                "outcome": outcome,
+                "status": status,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            }
+
         try:
             response = self._session.get(url, params=query, timeout=self._timeout)
         except requests.RequestException as exc:
-            logger.error("CSPM MCP API call failed: GET %s - %s", path, exc)
+            logger.error(
+                "CSPM MCP API call failed: GET %s - %s", path, exc,
+                extra=call_fields("failure"),
+            )
             raise CspmMcpClientError(f"failed to call CSPM MCP at {url}: {exc}") from exc
 
         if not (200 <= response.status_code < 300):
@@ -159,6 +174,7 @@ class CspmMcpClient:
             logger.error(
                 "CSPM MCP API call failed: GET %s status=%s body=%s",
                 path, response.status_code, body,
+                extra=call_fields("failure", response.status_code),
             )
             raise CspmMcpClientError(
                 f"CSPM MCP request failed: status {response.status_code}",
@@ -167,10 +183,16 @@ class CspmMcpClient:
             )
         try:
             data = response.json()
-            logger.info("CSPM MCP API call success: GET %s", path)
+            logger.info(
+                "CSPM MCP API call success: GET %s", path,
+                extra=call_fields("success", response.status_code),
+            )
             return data
         except ValueError as exc:
-            logger.error("CSPM MCP API call failed: GET %s - parse error: %s", path, exc)
+            logger.error(
+                "CSPM MCP API call failed: GET %s - parse error: %s", path, exc,
+                extra=call_fields("failure", response.status_code),
+            )
             raise CspmMcpClientError(
                 f"failed to parse JSON from {url}: {exc}",
                 status_code=response.status_code,

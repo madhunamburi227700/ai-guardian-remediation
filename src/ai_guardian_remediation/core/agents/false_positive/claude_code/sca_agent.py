@@ -119,6 +119,7 @@ class ClaudeCodeScaFalsePositiveAgent(ScaFalsePositiveAgent):
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
+            logger.debug("Sending prompt to agent: %s", prompt, extra={"event": "agent_prompt", "agent": "FP_SCA"})
             await client.query(prompt)
             async for message in client.receive_response():
                 if isinstance(message, AssistantMessage):

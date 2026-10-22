@@ -153,7 +153,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
             entry.update(_detail_fields(details))
             history.append(entry)
     except Exception as exc:
-        logger.error("Failed to fetch remediation history: %s", exc)
+        logger.error("Failed to fetch remediation history: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
     finally:
         db.close()

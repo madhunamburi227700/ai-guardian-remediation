@@ -20,16 +20,18 @@ from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
+
+logger = logging.getLogger(__name__)
  
 langfuse = get_client()
  
 # Verify connection
 if settings.TRACE_TO_LANGFUSE:
     if langfuse.auth_check():
-        logging.info("Langfuse client is authenticated and ready!")
+        logger.info("Langfuse client is authenticated and ready!")
         configure_claude_agent_sdk()
     else:
-        logging.error("Authentication failed. Please check your credentials and host.")
+        logger.error("Authentication failed. Please check your credentials and host.")
 
 
 # Implement the methods here
@@ -60,7 +62,7 @@ class ClaudeCode(CVERemediationAgent):
     ):
         message = input_message
         if message_type == "followup" and not session:
-            logging.warning(
+            logger.warning(
                 "CVE followup received without a session_id; starting a new "
                 "Claude session with no prior context (message: %r)",
                 input_message,
@@ -81,6 +83,7 @@ class ClaudeCode(CVERemediationAgent):
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
+            logger.debug("Sending prompt to agent: %s", message, extra={"event": "agent_prompt", "agent": "CVE"})
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
@@ -89,7 +92,7 @@ class ClaudeCode(CVERemediationAgent):
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0
         async for message in client.receive_response():
-            logging.info(f"Received message: {message}\n")
+            logger.debug("Received message: %s", message, extra={"event": "agent_message"})
             message_count += 1
 
             if isinstance(message, AssistantMessage):
@@ -128,8 +131,19 @@ class ClaudeCode(CVERemediationAgent):
                     "is_error": message.is_error,
                     "total_tokens": total_tokens,
                 }
+                logger.info(
+                    "agent_result",
+                    extra={
+                        "outcome": "failure" if message.is_error else "success",
+                        "duration_ms": message.duration_ms,
+                        "num_turns": message.num_turns,
+                        "total_tokens": total_tokens,
+                        "cost_usd": message.total_cost_usd,
+                        "claude_session_id": message.session_id,
+                    },
+                )
                 yield data
 
-        logging.info(
-            f"Stream completed successfully - Processed {message_count} messages"
+        logger.info(
+            "agent_stream_completed", extra={"num_messages": message_count}
         )

@@ -8,6 +8,8 @@ from ai_guardian_remediation.storage.db.vulnerabilities import SQLVulnerabilitie
 from ai_guardian_remediation.storage.db.scans import SQLScans
 from ai_guardian_remediation.storage.db.projects import SQLProjects
 
+logger = logging.getLogger(__name__)
+
 
 class NoOpDatabaseManager:
     def bind_session(self, session_id: Optional[str]) -> None:
@@ -113,7 +115,7 @@ class DatabaseManager:
             extra_fields = {}
 
         if not vulnerability_id:
-            logging.error("Vulnerability ID is not defined skipping DB op.")
+            logger.error("Vulnerability ID is not defined skipping DB op.")
             return remediation_id
 
         if status == Status.STARTED:
@@ -128,7 +130,7 @@ class DatabaseManager:
             # before it.
             vulnerability_row_id = self.vulnerability.get_latest_id(vulnerability_id)
             if not vulnerability_row_id:
-                logging.error(
+                logger.error(
                     f"No vulnerabilities row for {vulnerability_id}; skipping remediation DB op."
                 )
                 return None
@@ -154,7 +156,7 @@ class DatabaseManager:
         if new_session_id:
             self._session_id = new_session_id
         if not row_id:
-            logging.error(
+            logger.error(
                 f"No remediation found for session {self._session_id}, id {remediation_id} "
                 f"or vulnerability {vulnerability_id}; skipping DB op."
             )
@@ -178,7 +180,7 @@ class DatabaseManager:
         project_name: Optional[str] = None,
     ):
         if not vulnerability_id:
-            logging.error("Vulnerability ID is not defined skipping vulnerabilities DB op.")
+            logger.error("Vulnerability ID is not defined skipping vulnerabilities DB op.")
             return
 
         # Cloud (CSPM) findings have no project and arrive with project_id "".

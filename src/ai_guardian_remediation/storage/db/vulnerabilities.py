@@ -1,14 +1,17 @@
 from typing import Optional
 from sqlalchemy.orm import Session
 import logging
+import time
 import uuid
 
 from sqlalchemy import Column, String, Text, DateTime, ForeignKey, JSON, inspect, text
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 
-from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema, log_db_call
 from ai_guardian_remediation.storage.db.scans import Scans  # noqa: F401  (FK target)
 from sqlalchemy.sql import func
+
+logger = logging.getLogger(__name__)
 
 
 class Vulnerabilities(Base):
@@ -42,7 +45,7 @@ class SQLVulnerabilities:
         type: Optional[str] = None,
     ) -> Optional[str]:
         if not vulnerability_id:
-            logging.error("Vulnerability ID is not defined, skipping vulnerabilities DB op.")
+            logger.error("Vulnerability ID is not defined, skipping vulnerabilities DB op.")
             return None
 
         row_id = str(uuid.uuid4())
@@ -57,13 +60,15 @@ class SQLVulnerabilities:
             vulnerability_description=vulnerability_description,
             type=type,
         )
+        started = time.monotonic()
         try:
             self.session.add(vulnerability)
             self.session.commit()
+            log_db_call("create_vulnerability", started)
             return row_id
         except Exception as e:
             self.session.rollback()
-            logging.error(f"Failed to save vulnerability: {str(e)}")
+            log_db_call("create_vulnerability", started, e)
             return None
 
     def get_latest_id(self, vulnerability_id: str) -> Optional[str]:
@@ -84,7 +89,7 @@ class SQLVulnerabilities:
             )
             return row.id if row else None
         except Exception as e:
-            logging.error(f"Failed to look up vulnerability {vulnerability_id}: {str(e)}")
+            logger.error(f"Failed to look up vulnerability {vulnerability_id}: {str(e)}")
             return None
 
 
@@ -113,9 +118,9 @@ def _migrate_severity_to_string(engine, inspector) -> None:
         if enum_type_name:
             with engine.begin() as conn:
                 conn.execute(text(f"DROP TYPE IF EXISTS {enum_type_name}"))
-        logging.info("Migrated vulnerabilities.severity column from enum to string")
+        logger.info("Migrated vulnerabilities.severity column from enum to string")
     except Exception as exc:
-        logging.error("Failed to migrate severity column to string: %s", exc)
+        logger.error("Failed to migrate severity column to string: %s", exc)
 
 
 def ensure_vulnerabilities_schema(engine) -> None:
@@ -196,8 +201,8 @@ def ensure_vulnerabilities_schema(engine) -> None:
                         "FOREIGN KEY (vulnerability_id) REFERENCES vulnerabilities (id)"
                     )
                 )
-        logging.info("Migrated vulnerabilities table to surrogate-id schema")
+        logger.info("Migrated vulnerabilities table to surrogate-id schema")
         _migrate_severity_to_string(engine, inspect(engine))
         ensure_table_schema(engine, Vulnerabilities.__table__)
     except Exception as exc:
-        logging.error("Failed to ensure vulnerabilities schema: %s", exc)
+        logger.error("Failed to ensure vulnerabilities schema: %s", exc)

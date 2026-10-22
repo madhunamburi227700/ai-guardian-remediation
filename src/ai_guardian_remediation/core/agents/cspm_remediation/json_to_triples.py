@@ -12,6 +12,8 @@ import logging
 import os
 import re
 
+logger = logging.getLogger(__name__)
+
 _logger = logging.getLogger(__name__)
 
 
@@ -63,7 +65,7 @@ def _networkmap_to_triples(data: dict) -> str:
                 if len(parts) >= 2 and re.match(r'^[a-z]{2,}-[a-z]+-\d+$', parts[1]):
                     emit(name, "region", parts[1])
         except Exception:
-            pass
+            logger.debug("Best-effort triple enrichment skipped", exc_info=True)
 
     def traverse(node: dict, parent_name: str = None):
         name = node.get("name")
@@ -152,7 +154,7 @@ def _blast_radius_to_triples(data: dict, max_depth: int = 1) -> str:
                     if physical and physical != name:
                         emit(name, "resourceId", physical)
         except Exception:
-            pass
+            logger.debug("Best-effort triple enrichment skipped", exc_info=True)
 
     # Build id → name map for path resolution
     id_to_name = {}
@@ -235,6 +237,7 @@ def auto_to_triples(json_str: str) -> str:
         if not isinstance(data, dict):
             return json_str
     except (json.JSONDecodeError, TypeError):
+        logger.debug("Input is not a JSON object; returning it unchanged")
         return json_str
 
     data = _unwrap_envelope(data)

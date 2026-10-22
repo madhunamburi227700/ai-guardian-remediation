@@ -20,7 +20,7 @@ from ai_guardian_remediation.api import (
 from ai_guardian_remediation.config import Settings
 
 # Telemetry imports
-from ai_guardian_remediation.telemetry.logging import setup_logging
+from ai_guardian_remediation.telemetry.run_context import RunContextMiddleware
 from ai_guardian_remediation.telemetry.provider import (
     Config,
     initialize,
@@ -33,24 +33,22 @@ from ai_guardian_remediation.telemetry.metrics import (
 # Audit imports
 from ai_guardian_remediation.audit.client import init_audit_client, close_audit_client
 
-# Logging setup
-if Settings.TELEMETRY_ENABLED:
-    setup_logging(
-        log_level=logging.INFO,
-        json_format=True,
-    )
-else:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(levelname)s - %(message)s",
-    )
-
+# Logging is configured in ai_guardian_remediation/__init__.py (always JSON,
+# independent of TELEMETRY_ENABLED).
 logger = logging.getLogger(__name__)
 
 # Lifespan
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
+    logger.info(
+        "Service starting",
+        extra={
+            "claude_model": Settings.CLAUDE_CODE_MODEL,
+            "db_enabled": Settings.DB_ENABLED,
+            "cspm_mcp_base_url": Settings.CSPM_MCP_BASE_URL,
+            "telemetry_enabled": Settings.TELEMETRY_ENABLED,
+        },
+    )
     if Settings.TELEMETRY_ENABLED:
 
         provider = initialize(
@@ -122,8 +120,10 @@ async def lifespan(app: FastAPI):
             ensure_remediation_schema(_db.engine)
             Base.metadata.create_all(bind=_db.engine)
         except Exception as exc:
-            logging.warning(
-                "DB init failed (%s); continuing without DB persistence/caching", exc
+            logger.warning(
+                "DB init failed (%s); continuing without DB persistence/caching",
+                exc,
+                exc_info=True,
             )
 
     scheduler = schedule_tasks()
@@ -168,6 +168,10 @@ if Settings.TELEMETRY_ENABLED:
     logger.info("Telemetry middleware enabled")
 else:
     logger.info("Telemetry middleware disabled")
+
+# Added last => outermost: binds the run ID before anything else (incl. the
+# metrics middleware) logs, and adds the X-Run-ID response header.
+app.add_middleware(RunContextMiddleware)
 
 app.include_router(sast_remediation.router)
 app.include_router(cve_remediation.router)

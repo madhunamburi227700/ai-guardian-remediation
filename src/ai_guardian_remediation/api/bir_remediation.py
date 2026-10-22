@@ -10,7 +10,10 @@ from ai_guardian_remediation.services.bir_remediation import (
 from pydantic import BaseModel, field_validator
 from enum import Enum
 import logging
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
 from pydantic import BaseModel, field_validator, ConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class FixRequest(BaseModel):
@@ -63,7 +66,8 @@ async def fix(
     input: FixRequest,
     mode: ModeFix = Query(ModeFix.generate),
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate BIR using mode %s",
         input.message_type,
     )
@@ -110,4 +114,5 @@ async def fix(
                 )
 
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))

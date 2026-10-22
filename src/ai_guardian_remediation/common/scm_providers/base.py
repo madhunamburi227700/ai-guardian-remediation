@@ -1,6 +1,16 @@
 from abc import ABC, abstractmethod
 
 
+def http_status_from_exception(exc: BaseException):
+    """Best-effort HTTP status from an SCM client exception (PyGithub exposes
+    ``.status``; requests/msrest-style errors expose ``.response.status_code``).
+    Only the number is returned, never the message (which may hold request data)."""
+    status = getattr(exc, "status", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
 class SCMProvider(ABC):
     @abstractmethod
     def create_pull_request(self, **kwargs) -> str:

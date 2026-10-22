@@ -11,6 +11,9 @@ from ai_guardian_remediation.services.cve_remediation import (
 from pydantic import BaseModel, field_validator, Field, ConfigDict, AliasChoices
 from enum import Enum
 import logging
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
+
+logger = logging.getLogger(__name__)
 
 
 class FixRequest(BaseModel):
@@ -105,7 +108,7 @@ class BulkFixRequest(BaseModel):
             unique.append(cve)
 
         if blank_count or duplicates:
-            logging.warning(
+            logger.warning(
                 "cve_ids normalized: dropped %d blank entries and %d duplicates %s (kept %d of %d)",
                 blank_count,
                 len(duplicates),
@@ -132,7 +135,8 @@ async def fix(
     input: FixRequest,
     mode: Annotated[ModeFix, Query()],
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate CVE %s in package %s in repo at %s using mode %s",
         input.cve_id,
         input.package,
@@ -183,6 +187,7 @@ async def fix(
                 )
 
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -191,7 +196,8 @@ async def fix_bulk(
     input: BulkFixRequest,
     mode: Annotated[ModeFix, Query()],
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate CVEs %s in package %s in repo at %s using mode %s",
         input.cve_ids,
         input.package,
@@ -245,4 +251,5 @@ async def fix_bulk(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))

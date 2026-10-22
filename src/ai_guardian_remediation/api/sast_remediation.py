@@ -9,6 +9,9 @@ from ai_guardian_remediation.services.sast_remediation import (
 from pydantic import BaseModel, field_validator, ConfigDict
 from enum import Enum
 import logging
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
+
+logger = logging.getLogger(__name__)
 
 
 class ModeFix(str, Enum):
@@ -58,7 +61,8 @@ router = APIRouter(prefix="/sast-remediation", tags=["sast-remediation"])
 async def fix_sast_remediation(
     input: SASTFixRequest, mode: Annotated[ModeFix, Query()]
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate a SAST finding %s in repo %s",
         input.rule,
         input.repository,
@@ -106,4 +110,5 @@ async def fix_sast_remediation(
                     service.process_approval(session_id=input.session_id), media_type="text/event-stream"
                 )
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))

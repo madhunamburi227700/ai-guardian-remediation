@@ -1,5 +1,6 @@
 import re
 import hashlib
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
 import logging
 from enum import Enum
 from urllib.parse import urlsplit, parse_qs, unquote
@@ -12,6 +13,8 @@ from ai_guardian_remediation.services.cbom_remediation import (
     CBOMRemediationService,
 )
 from pydantic import BaseModel, field_validator, model_validator
+
+logger = logging.getLogger(__name__)
 
 
 class ModeFix(str, Enum):
@@ -224,7 +227,8 @@ router = APIRouter(prefix="/cbom-remediation", tags=["cbom-remediation"])
 async def fix_cbom_remediation(
     input: CBOMFixRequest, mode: Annotated[ModeFix, Query()]
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate a CBOM finding %s in repo %s",
         input.asset_name,
         input.repository,
@@ -292,4 +296,5 @@ async def fix_cbom_remediation(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))

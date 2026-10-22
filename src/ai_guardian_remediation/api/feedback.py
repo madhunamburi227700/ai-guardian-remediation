@@ -42,7 +42,7 @@ async def remediation_feedback(request: RemediationFeedback):
             user_feedback=request.feedback,
         )
     except Exception as exc:
-        logger.error("Save remediation feedback to DB failed: %s", exc)
+        logger.error("Save remediation feedback to DB failed: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
 
 async def _save_remediation_feedback(

@@ -1,5 +1,6 @@
 import logging
 from typing import Optional, Literal
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
 
 from fastapi import APIRouter
 from fastapi.exceptions import HTTPException
@@ -63,6 +64,7 @@ async def cspm_remediation(
     input: CSPMRemediationRequest,
     context: Optional[Literal["cloud", "code"]] = None,
 ):
+    bind_track_id(input.vulnerability_id)
     if not settings.CSPM_ENABLED:
         raise HTTPException(status_code=403, detail="CSPM remediation is disabled")
     logger.info(
@@ -120,4 +122,5 @@ async def cspm_remediation(
             media_type="text/event-stream",
         )
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))

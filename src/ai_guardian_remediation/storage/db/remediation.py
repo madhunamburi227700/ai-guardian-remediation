@@ -8,10 +8,14 @@ import enum
 from sqlalchemy import Boolean, Column, String, Text, DateTime, Enum, text, Integer, ForeignKey, Index
 
 from ai_guardian_remediation.config import settings
-from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
+import time
+
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema, log_db_call
 from ai_guardian_remediation.storage.db.vulnerabilities import Vulnerabilities
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import ARRAY
+
+logger = logging.getLogger(__name__)
 
 
 class Status(enum.Enum):
@@ -94,21 +98,25 @@ class SQLRemediation:
             is_active=True,
             provider=settings.REMEDIATION_AGENT,
         )
+        started = time.monotonic()
         try:
             self.session.add(remediation)
             self.session.commit()
+            log_db_call("create_remediation", started)
             return remediation.id
         except Exception as e:
             self.session.rollback()
-            logging.error(f"Failed to create remediation: {str(e)}")
+            log_db_call("create_remediation", started, e)
             return None
 
     def update_remediation(
         self, remediation_id: str, update_data: dict
     ) -> Optional[Remediation]:
+        started = time.monotonic()
         try:
             remediation = self.session.query(Remediation).get(remediation_id)
             if not remediation:
+                logger.warning("Remediation %s not found for update", remediation_id)
                 return None
 
             for key, value in update_data.items():
@@ -137,10 +145,11 @@ class SQLRemediation:
                         setattr(remediation, key, value)
 
             self.session.commit()
+            log_db_call("update_remediation", started)
             return remediation
         except Exception as e:
             self.session.rollback()
-            logging.error(f"Failed to update remediation status: {str(e)}")
+            log_db_call("update_remediation", started, e)
             return None
 
     def get_remediation_by_id(self, remediation_id: str) -> Optional[dict]:
@@ -171,7 +180,7 @@ class SQLRemediation:
                 "provider": remediation.provider,
             }
         except Exception as e:
-            logging.error(f"Failed to get remediation: {str(e)}")
+            logger.error(f"Failed to get remediation: {str(e)}")
             return None
 
     def get_remediation_by_session_id(self, session_id: str) -> Optional[dict]:
@@ -187,7 +196,7 @@ class SQLRemediation:
                 return None
             return self.get_remediation_by_id(remediation.id)
         except Exception as e:
-            logging.error(f"Failed to get remediation by session: {str(e)}")
+            logger.error(f"Failed to get remediation by session: {str(e)}")
             return None
 
     def get_remediations_by_vulnerability_id(
@@ -239,7 +248,7 @@ class SQLRemediation:
                 for r in remediations
             ]
         except Exception as e:
-            logging.error(f"Failed to get remediations: {str(e)}")
+            logger.error(f"Failed to get remediations: {str(e)}")
             return []
 
     def update_feedback(
@@ -251,6 +260,7 @@ class SQLRemediation:
         were given for the fix conversation), not ``remediations.id`` — so
         the lookup filters on ``session_id``.
         """
+        started = time.monotonic()
         try:
             remediation = (
                 self.session.query(Remediation)
@@ -263,9 +273,10 @@ class SQLRemediation:
             remediation.user_liked = user_liked
             remediation.user_feedback = user_feedback
             self.session.commit()
+            log_db_call("update_feedback", started)
         except Exception as e:
             self.session.rollback()
-            logging.error(str(e))
+            log_db_call("update_feedback", started, e)
             raise
 
 

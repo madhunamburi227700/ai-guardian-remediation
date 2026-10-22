@@ -1,4 +1,5 @@
 import os
+import time
 import logging
 import uuid
 from typing import Optional
@@ -26,6 +27,8 @@ from ai_guardian_remediation.common.scm_providers.base import get_git_provider
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
 from ai_guardian_remediation.audit import client as audit
+
+logger = logging.getLogger(__name__)
 
 
 pr_template = """### Pull Request — Semgrep Rule Fix
@@ -155,6 +158,11 @@ class SASTRemediationService:
         total_tokens = 0
         claude_session_id = session_id
         self.db_manager.bind_session(session_id)
+        started = time.monotonic()
+        logger.info(
+            "SAST remediation generate started",
+            extra={"agent": "SAST", "remediation_id": self.remediation_id, "vulnerability_id": self.vulnerability_id, "repository": self.git_remote_url, "branch": self.branch, "team_id": self.team_id, "message_type": message_type},
+        )
 
         try:
             if message_type == "start_generate":
@@ -206,12 +214,23 @@ class SASTRemediationService:
                     "debug", f"The repo {self.git_remote_url} is about to be cloned"
                 )
 
+                clone_started = time.monotonic()
                 is_cloned = None
                 async for result, event in streamer.clone_repo_event(self.git_manager):
                     if event is not None:
                         yield event
                     else:
                         is_cloned = result  # get the result of the clone_repo operation
+                logger.log(
+                    logging.INFO if is_cloned else logging.WARNING,
+                    "Repository clone %s",
+                    "succeeded" if is_cloned else "failed",
+                    extra={
+                        "provider": "git",
+                        "outcome": "success" if is_cloned else "failure",
+                        "duration_ms": int((time.monotonic() - clone_started) * 1000),
+                    },
+                )
                 if not is_cloned:
                     raise Exception(
                         "The repository could not be cloned, check repository URL or access rights"
@@ -235,7 +254,7 @@ class SASTRemediationService:
                 streamer.emit("user", user_message)
 
             if not os.path.exists(self.clone_path):
-                logging.error(f"Could not find cloned directory at {self.clone_path}")
+                logger.error(f"Could not find cloned directory at {self.clone_path}")
                 raise Exception(
                     f"The cloned directory could not be found for repository {self.git_remote_url}"
                 )
@@ -280,7 +299,7 @@ class SASTRemediationService:
             if agent_failed:
                 # Audit only — no UI emit, no raise. Skip diff/save-as-generated
                 # since the agent didn't actually finish successfully.
-                logging.error(f"Agent reported failure: {failure_reason}")
+                logger.error(f"Agent reported failure: {failure_reason}")
 
                 # Audit event for remediation failed
                 audit.emit_event(
@@ -315,11 +334,22 @@ class SASTRemediationService:
                     self.team_id,
                     Status.FIX_GENERATED if diff else Status.FIX_PENDING,
                 )
+                logger.info(
+                    "Fix generated" if diff else "Agent finished without producing a diff",
+                    extra={
+                        "outcome": "success" if diff else "unknown",
+                        "has_diff": bool(diff),
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
 
                 succeeded = True
 
         except Exception as e:
-            logging.error(f"Error in streaming: {str(e)}")
+            logger.exception(
+                "SAST remediation generate failed",
+                extra={"outcome": "failure", "duration_ms": int((time.monotonic() - started) * 1000)},
+            )
             yield streamer.emit("error", str(e))
 
             # Audit event for remediation failed
@@ -339,6 +369,10 @@ class SASTRemediationService:
             )
 
         finally:
+            logger.info(
+                "SAST remediation generate finished",
+                extra={"duration_ms": int((time.monotonic() - started) * 1000)},
+            )
             yield streamer.emit("done")
             await self.db_manager.save_remediation(
                 self.remediation_id,
@@ -355,6 +389,11 @@ class SASTRemediationService:
 
     async def process_approval(self, session_id: str = None):
         self.db_manager.bind_session(session_id)
+        started = time.monotonic()
+        logger.info(
+            "SAST remediation apply started",
+            extra={"agent": "SAST", "remediation_id": self.remediation_id, "vulnerability_id": self.vulnerability_id, "repository": self.git_remote_url, "branch": self.branch, "team_id": self.team_id, "message_type": None},
+        )
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
         streamer = EventStreamer(track_id=track_id)
 
@@ -408,6 +447,10 @@ class SASTRemediationService:
                 details=self._audit_details(),
             )
 
+            logger.info(
+                "Pull request raised",
+                extra={"outcome": "success", "pr_url": pr_link, "duration_ms": int((time.monotonic() - started) * 1000)},
+            )
             yield streamer.emit("debug", f"PR {pr_link} has been created.")
 
             await self.db_manager.save_remediation(
@@ -431,6 +474,10 @@ class SASTRemediationService:
                 self.git_manager.cleanup_repo()
 
         except Exception as e:
+            logger.exception(
+                "SAST remediation apply failed",
+                extra={"outcome": "failure", "duration_ms": int((time.monotonic() - started) * 1000)},
+            )
             yield streamer.emit("error", str(e))
 
             # Audit event for PR creation failure
@@ -449,6 +496,10 @@ class SASTRemediationService:
                 Status.FAILED,
             )
         finally:
+            logger.info(
+                "SAST remediation apply finished",
+                extra={"duration_ms": int((time.monotonic() - started) * 1000)},
+            )
             yield streamer.emit("done")
             # if self.git_manager:
             #     self.git_manager.cleanup_repo()

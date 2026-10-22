@@ -18,6 +18,8 @@ from sqlalchemy.sql import func
 
 from ai_guardian_remediation.storage.db.db import Base
 
+logger = logging.getLogger(__name__)
+
 
 class FalsePositiveDetection(Base):
     __tablename__ = "fp_detection"
@@ -86,7 +88,7 @@ class SQLFalsePositiveDetection:
             return result.rowcount if result.rowcount is not None else 0
         except Exception as exc:
             self.session.rollback()
-            logging.error("Failed to insert findings for track %s: %s", track_id, exc)
+            logger.error("Failed to insert findings for track %s: %s", track_id, exc)
             # Raise instead of returning a 0 sentinel the caller ignores, so a real
             # DB failure marks the run failed rather than proceeding to classify
             # findings that were never persisted.
@@ -111,7 +113,7 @@ class SQLFalsePositiveDetection:
             return row
         except Exception as exc:
             self.session.rollback()
-            logging.error("Failed to update verdict for finding %s: %s", finding_id, exc)
+            logger.error("Failed to update verdict for finding %s: %s", finding_id, exc)
             return None
 
     def get_by_track(self, track_id: str) -> list[dict[str, Any]]:
@@ -142,7 +144,7 @@ class SQLFalsePositiveDetection:
                 for r in rows
             ]
         except Exception as exc:
-            logging.error("Failed to fetch findings for track %s: %s", track_id, exc)
+            logger.error("Failed to fetch findings for track %s: %s", track_id, exc)
             return []
 
 
@@ -154,4 +156,4 @@ def ensure_fp_detection_schema(engine) -> None:
     try:
         FalsePositiveDetection.__table__.create(bind=engine, checkfirst=True)
     except Exception as exc:
-        logging.error("Failed to ensure fp_detection schema: %s", exc)
+        logger.error("Failed to ensure fp_detection schema: %s", exc)

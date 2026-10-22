@@ -9,6 +9,8 @@ from ai_guardian_remediation.config import settings
 import uuid
 from ai_guardian_remediation.telemetry.metrics import record_remediation_event
 
+logger = logging.getLogger(__name__)
+
 # ---- activity type ----
 REMEDIATION_ACTIVITY_TYPE = "remediation_activity"
 
@@ -61,10 +63,10 @@ def init_audit_client() -> None:
                 "failed to get remediation_activity accessor after registration"
             )
 
-        logging.info("Audit client initialized for service: ai-guardian-remediation")
+        logger.info("Audit client initialized for service: ai-guardian-remediation")
 
     except Exception as exc:
-        logging.error("failed to initialize audit client: %s", exc)
+        logger.error("failed to initialize audit client: %s", exc)
         _audit_client = None
         _remediation_accessor = None
 
@@ -75,7 +77,7 @@ def close_audit_client() -> None:
         try:
             _audit_client.close()
         except Exception:
-            logging.exception("error closing audit client")
+            logger.exception("error closing audit client")
         _audit_client = None
 
 
@@ -94,13 +96,13 @@ def emit_event(
 
     if not track_id:
         track_id = str(uuid.uuid4())
-        logging.warning(
+        logger.warning(
             "audit event %s called with empty track_id — generated fallback %s",
             event_name, track_id,
         )
 
     if not team_id:
-        logging.warning(
+        logger.warning(
             "skipping audit event %s: no team_id available", event_name
         )
         return
@@ -122,6 +124,6 @@ def emit_event(
             for k, v in details.items():
                 builder = builder.with_detail(k, v)
         builder.emit()
-        logging.info("Audit event '%s' emitted (track_id=%s)", event_name, track_id)
+        logger.info("Audit event '%s' emitted (track_id=%s)", event_name, track_id)
     except Exception as exc:
-        logging.warning("failed to emit audit event %s: %s", event_name, exc)
+        logger.warning("failed to emit audit event %s: %s", event_name, exc)

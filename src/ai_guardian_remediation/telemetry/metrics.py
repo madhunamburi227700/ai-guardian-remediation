@@ -117,77 +117,14 @@ def truncate(s: str, n: int = 512) -> str:
     return s[:n] + "…"
 
 
-# ── Secret scrubbing (config-driven) ───────────────────────────────────────────
-# Built-in defaults; operators extend these via LOG_SCRUB_EXTRA_KEYS /
-# LOG_SCRUB_EXTRA_PATTERNS (see config.py) so new secret shapes can be redacted
-# without a code change.
-_DEFAULT_SECRET_KEYS = [
-    "token", "sourceCodeToken", "password", "secret",
-    "aws_secret_access_key", "aws_access_key_id",
-]
-_DEFAULT_SECRET_PATTERNS = [
-    r"gh[pousr]_[A-Za-z0-9]{20,}",   # GitHub PAT / OAuth / server / refresh
-    r"github_pat_[A-Za-z0-9_]{20,}",  # GitHub fine-grained PAT
-    r"sk-ant-[A-Za-z0-9\-_]{20,}",    # Anthropic key / OAuth token
-    r"AKIA[0-9A-Z]{16}",              # AWS access key id
-]
-
-
-def _parse_list(raw: str) -> list:
-    """Parse a config value into a list: JSON array (preferred, so entries may
-    contain commas) with a plain comma-separated fallback. Empty -> []."""
-    raw = (raw or "").strip()
-    if not raw:
-        return []
-    try:
-        val = json.loads(raw)
-        if isinstance(val, list):
-            return [str(x).strip() for x in val if str(x).strip()]
-    except (ValueError, TypeError):
-        pass
-    return [item.strip() for item in raw.split(",") if item.strip()]
-
-
-def _build_secret_key_re(keys: list) -> "re.Pattern":
-    """Regex that matches "<key>":"<value>" (any whitespace) so the value can be
-    redacted while the key stays for context. Keys are escaped (treated literally)."""
-    alternation = "|".join(re.escape(k) for k in keys)
-    return re.compile(rf'("(?:{alternation})"\s*:\s*")[^"]*(")', re.IGNORECASE)
-
-
-def _build_token_patterns(patterns: list) -> list:
-    """Compile token-shape regexes, skipping (with a warning) any that are invalid
-    so one bad operator-supplied pattern can't break all scrubbing."""
-    compiled = []
-    for p in patterns:
-        try:
-            compiled.append(re.compile(p))
-        except re.error as exc:
-            logger.warning("Ignoring invalid LOG_SCRUB pattern %r: %s", p, exc)
-    return compiled
-
-
-_secret_keys = _DEFAULT_SECRET_KEYS + _parse_list(settings.LOG_SCRUB_EXTRA_KEYS)
-_SECRET_KEY_RE = _build_secret_key_re(_secret_keys)
-_SECRET_TOKEN_RES = _build_token_patterns(
-    _DEFAULT_SECRET_PATTERNS + _parse_list(settings.LOG_SCRUB_EXTRA_PATTERNS)
+# Secret scrubbing lives in telemetry/scrub.py so the logging filter can use it
+# without importing OpenTelemetry. Re-exported here for existing callers/tests.
+from ai_guardian_remediation.telemetry.scrub import (  # noqa: E402,F401
+    scrub_secrets,
+    _parse_list,
+    _build_secret_key_re,
+    _build_token_patterns,
 )
-
-
-def scrub_secrets(s: str) -> str:
-    """Redact secrets from a string before it is logged.
-
-    Belt-and-suspenders for the log path: even though the request body is no
-    longer echoed in error responses, any other error text (e.g. a 500 whose
-    detail stringifies a payload) must not leak credentials into stdout logs.
-    Patterns are the built-in defaults plus anything configured via
-    LOG_SCRUB_EXTRA_KEYS / LOG_SCRUB_EXTRA_PATTERNS.
-    """
-    s = _SECRET_KEY_RE.sub(r"\1***REDACTED***\2", s)
-    for token_re in _SECRET_TOKEN_RES:
-        s = token_re.sub("***REDACTED***", s)
-    return s
-
 
 def is_metrics_ready() -> bool:
     return _metrics_ready
