@@ -13,6 +13,7 @@ from claude_agent_sdk import (
 )
 
 from ai_guardian_remediation.config import settings
+from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from ai_guardian_remediation.core.agents.cbom_remediation.base import (
     CBOMRemediationAgent,
 )
@@ -116,6 +117,7 @@ class ClaudeCodeCBOMAgent(CBOMRemediationAgent):
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
+            await wait_for_cli_exit(client)
 
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0

@@ -15,6 +15,7 @@ from claude_agent_sdk import (
 from claude_agent_sdk import tool, create_sdk_mcp_server
 
 from ai_guardian_remediation.config import settings
+from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from ai_guardian_remediation.core.agents.cspm_remediation.base import CSPMRemediationAgent
 from ai_guardian_remediation.core.agents.cspm_remediation.claude_code.prompts import (
     AGENT_SYSTEM_PROMPT,
@@ -169,6 +170,7 @@ class ClaudeCodeCSPMAgent(CSPMRemediationAgent):
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
+            await wait_for_cli_exit(client)
 
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0

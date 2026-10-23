@@ -17,6 +17,7 @@ from ai_guardian_remediation.core.agents.cve_remediation.claude_code.prompts imp
     SOLUTIONIZE_PACKAGE_PROMPT
 )
 from ai_guardian_remediation.config import settings
+from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
  
@@ -58,6 +59,12 @@ class ClaudeCode(CVERemediationAgent):
         input_message: str = None,
     ):
         message = input_message
+        if message_type == "followup" and not session:
+            logging.warning(
+                "CVE followup received without a session_id; starting a new "
+                "Claude session with no prior context (message: %r)",
+                input_message,
+            )
         if message_type == "start_generate":
             message = self._init_query_solutionize(cve_id, package)
         async with ClaudeSDKClient(
@@ -77,6 +84,7 @@ class ClaudeCode(CVERemediationAgent):
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
+            await wait_for_cli_exit(client)
 
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0

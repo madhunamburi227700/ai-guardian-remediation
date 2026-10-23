@@ -18,6 +18,7 @@ from ai_guardian_remediation.core.agents.bir_remediation.claude_code.prompts imp
     REMEDIATION_PROMPT
 )
 from ai_guardian_remediation.config import settings
+from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
 
@@ -69,6 +70,7 @@ class ClaudeCode(BIRRemediationAgent):
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
+            await wait_for_cli_exit(client)
 
     async def _receive_response(self, client: ClaudeSDKClient):
         message_count = 0
