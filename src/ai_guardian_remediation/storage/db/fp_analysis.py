@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
@@ -35,6 +35,12 @@ class FPAnalysis(Base):
     completed_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    # The SCA verdict-reuse lookup filters prior runs by (findings_file_path,
+    # commit_sha); without this index it scans fp_analysis on every run.
+    __table_args__ = (
+        Index("ix_fp_analysis_file_commit", "findings_file_path", "commit_sha"),
     )
 
 
@@ -128,5 +134,12 @@ def ensure_fp_analysis_schema(engine) -> None:
     """Create the fp_analysis table if it does not exist. Idempotent."""
     try:
         FPAnalysis.__table__.create(bind=engine, checkfirst=True)
+        # ``create`` only adds indexes when it creates the table; add the reuse
+        # lookup index explicitly so existing tables get it too.
+        with engine.begin() as conn:
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_fp_analysis_file_commit "
+                "ON fp_analysis (findings_file_path, commit_sha)"
+            ))
     except Exception as exc:
         logging.error("Failed to ensure fp_analysis schema: %s", exc)

@@ -42,6 +42,21 @@ class Settings:
     # and the run completes so /status resolves.
     FP_SCA_COMPONENT_TIMEOUT_S = int(os.getenv("FP_SCA_COMPONENT_TIMEOUT_S", "300"))
 
+    # False-positive fan-out: max per-unit analyses (one Claude subprocess each)
+    # in flight at once. Bounds concurrency so parallel bursts don't trip the LLM
+    # provider's rate/usage limits and resource use stays capped. Keep conservative
+    # by default; FP_MAX_CONCURRENCY=1 reproduces the old sequential behavior exactly
+    # (a safe kill-switch). Verdict writes reuse the run's single DB session (the
+    # fan-out never has two tasks writing at the same time — see the pipeline), so
+    # the cap does not consume extra pooled connections.
+    #
+    # Must be >= 1: a value of 0 leaves asyncio.Semaphore with no permits, so every
+    # task would block forever at `async with sem` and the run would hang in
+    # in_progress. Reject it at load time so a misconfiguration fails at deploy.
+    FP_MAX_CONCURRENCY = int(os.getenv("FP_MAX_CONCURRENCY", "5"))
+    if FP_MAX_CONCURRENCY < 1:
+        raise ValueError("FP_MAX_CONCURRENCY must be >= 1")
+
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
 print(f"Database enabled: {Settings.DB_ENABLED}")

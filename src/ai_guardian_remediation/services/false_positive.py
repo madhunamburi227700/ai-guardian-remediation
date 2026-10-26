@@ -17,7 +17,7 @@ import logging
 import os
 import tempfile
 from datetime import datetime, timezone
-from enum import Enum, StrEnum
+from enum import Enum
 from typing import Any, Optional
 
 import boto3
@@ -45,8 +45,17 @@ from ai_guardian_remediation.storage.db.false_positive_detection import (
     SQLFalsePositiveDetection,
 )
 from ai_guardian_remediation.storage.db.fp_sca_detection import SQLFPScaDetection
+from ai_guardian_remediation.storage.db.run_status import RunStatus
 
 logger = logging.getLogger(__name__)
+
+# One fan-out concurrency gate for the WHOLE service, not per run. Created at
+# import so every run — SAST or SCA — shares the same FP_MAX_CONCURRENCY slots.
+# If each run made its own semaphore, N concurrent /trigger runs would multiply
+# into N × cap Claude subprocesses — exactly the rate-limit burst the cap exists
+# to prevent. Since Python 3.10 an asyncio primitive is not bound to an event
+# loop at creation, so a module-level semaphore is safe to build here.
+_FP_SEMAPHORE = asyncio.Semaphore(settings.FP_MAX_CONCURRENCY)
 
 _CORE_FIELDS = {"finding_id", "rule_name", "rule_message", "location", "cwe"}
 # Original-row fields that map to dedicated fp_sca_detection columns; everything
@@ -68,15 +77,6 @@ def _sca_is_analyzed(vuln: dict[str, Any]) -> bool:
     Such entries are skipped on re-analysis so re-sending the same file only
     classifies newly-added components/vulnerabilities (idempotent re-runs)."""
     return isinstance(vuln, dict) and "affects" in vuln
-
-
-class RunStatus(StrEnum):
-    """Canonical run states — single source of truth for the API and service."""
-    CREATED = "created"
-    PENDING = "pending"
-    IN_PROGRESS = "in_progress"
-    FAILED = "failed"
-    COMPLETED = "completed"
 
 
 class CreateResult(Enum):
@@ -303,28 +303,77 @@ class FalsePositiveService:
                 self.track_id, RunStatus.IN_PROGRESS, total_findings=total, tool=self.tool,
             )
 
-            # Incremental: skip vulnerabilities that already carry a verdict from a
-            # prior run, so re-sending the same file only analyzes newly-added
-            # components/vulnerabilities. Already-analyzed entries are preserved
-            # untouched in the write-back.
-            pending_by_comp = [
-                (comp, [v for v in comp["vulnerabilities"] if not _sca_is_analyzed(v)])
-                for comp in grouped["components"]
-            ]
-            pending_by_comp = [(comp, pend) for comp, pend in pending_by_comp if pend]
+            # Reuse verdicts saved by a PRIOR run of the same findings file AT THE
+            # SAME COMMIT. A re-trigger (e.g. a rescan after an AIError) re-sends the
+            # same filePath with a new track_id; scoping to the commit keeps each
+            # verdict tied to the exact code it was made on (a verdict from another
+            # commit may no longer hold). With no commit on the request we cannot
+            # prove the code is unchanged, so we skip reuse and analyze everything.
+            prior_verdicts: dict[tuple, dict[str, Any]] = {}
+            if self.commit:
+                prior_verdicts = sql_det.get_verdicts_by_file(
+                    self.file_path, commit_sha=self.commit,
+                    exclude_track_id=self.track_id,
+                )
+            if prior_verdicts:
+                logger.info(
+                    "SCA FP: reusing %d saved verdict(s) from a prior run of %s "
+                    "at commit %s for track %s",
+                    len(prior_verdicts), self.file_path, self.commit, self.track_id,
+                )
+
+            # Partition the findings: those already enriched in the FILE by a prior
+            # successful run are skipped (kept as-is in the write-back); those
+            # reusable from the DB are NOT re-analyzed but still recorded for THIS
+            # run (so /status counts the full report); the rest are analyzed.
+            reused_units: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+            pending_by_comp: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+            for comp in grouped["components"]:
+                pend: list[dict[str, Any]] = []
+                for v in comp["vulnerabilities"]:
+                    if _sca_is_analyzed(v):
+                        continue
+                    cve = v.get("vulnerability") or v.get("cve")
+                    prior = prior_verdicts.get((comp["component"], cve))
+                    if prior is not None:
+                        reused_units.append((comp, v, prior))
+                    else:
+                        pend.append(v)
+                if pend:
+                    pending_by_comp.append((comp, pend))
+
             pending_total = sum(len(pend) for _, pend in pending_by_comp)
             if pending_total < total:
                 logger.info(
-                    "SCA FP: %d/%d finding(s) already analyzed; classifying %d new one(s) "
-                    "for track %s", total - pending_total, total, pending_total, self.track_id,
+                    "SCA FP: %d/%d finding(s) already judged (%d reused from a prior "
+                    "run); classifying %d new one(s) for track %s",
+                    total - pending_total, total, len(reused_units), pending_total,
+                    self.track_id,
                 )
 
-            # persist detections (verdicts NULL) for the pending findings only
-            all_dets = [
+            # Persist a detection row for EVERY finding this run owns — the ones to be
+            # analyzed (verdict NULL) and the reused ones (verdict carried over) — so
+            # each run's rows describe the full report and /status counts are correct.
+            # The reused verdicts go straight into the insert values, so the whole
+            # set is one statement rather than an insert plus a per-row update.
+            pending_rows = [
                 self._to_sca_detection_row(comp, vuln)
                 for comp, pend in pending_by_comp
                 for vuln in pend
             ]
+            reused_rows = [
+                {
+                    **self._to_sca_detection_row(comp, vuln),
+                    "false_positive": prior.get("false_positive"),
+                    "fp_reason": prior.get("fp_reason"),
+                    "fp_reasoning": prior.get("fp_reasoning"),
+                    "fp_confidence": prior.get("fp_confidence"),
+                    "exploitation_evidence": prior.get("exploitation_evidence"),
+                    "app_source": prior.get("app_source"),
+                }
+                for comp, vuln, prior in reused_units
+            ]
+            all_dets = pending_rows + reused_rows
             if all_dets:
                 sql_det.insert_detections(
                     track_id=self.track_id, detections=all_dets, scan_type=self.scan_type,
@@ -334,40 +383,95 @@ class FalsePositiveService:
             agent = get_sca_false_positive_agent(
                 provider=settings.REMEDIATION_AGENT, source_path=self.clone_path,
             )
-            verdict_by_key: dict[tuple, dict[str, Any]] = {}
-            for comp, pend in pending_by_comp:
-                try:
-                    # Per-component timeout: a stalled tool/model call for one
-                    # component must not hang the whole run forever. wait_for cancels
-                    # the coroutine on timeout; analyze_component's `async with
-                    # ClaudeSDKClient(...)` tears the subprocess down on cancel.
-                    verdicts = await asyncio.wait_for(
-                        agent.analyze_component(
-                            comp["component"], comp.get("installedVersion"),
-                            comp.get("ecosystem"), pend,
-                        ),
-                        timeout=settings.FP_SCA_COMPONENT_TIMEOUT_S,
+            # Fan out up to FP_MAX_CONCURRENCY component analyses at a time instead
+            # of one-at-a-time. Each unit is independent (no cross-component data),
+            # so the run time drops from Σ(per-component) to roughly the slowest
+            # component when the cap allows. FP_MAX_CONCURRENCY=1 restores the exact
+            # sequential behavior.
+            #
+            # Write-back semantics (per Amrish): all-or-nothing is split in two —
+            #   (1) DB: each unit's verdicts are written AS SOON AS that unit finishes,
+            #       on the run's single `db` session. The write loop below has no
+            #       await, so the event loop can never switch tasks mid-write and no
+            #       two units ever touch the session at once. Partial results from a
+            #       failed run are kept, so a retry of the same commit can reuse them.
+            #   (2) S3 report (what the UI shows): built and written ONLY after EVERY
+            #       unit succeeds. On any failure the outer handler writes the original
+            #       rows + aiError instead, so the user never sees partial results.
+            # The concurrency gate is the service-wide _FP_SEMAPHORE (module level),
+            # so concurrent runs share one FP_MAX_CONCURRENCY budget.
+            async def _analyze(comp, pend):
+                async with _FP_SEMAPHORE:
+                    try:
+                        # Per-component timeout: a stalled tool/model call for one
+                        # component must not hang the whole run. wait_for cancels the
+                        # coroutine on timeout; analyze_component's `async with
+                        # ClaudeSDKClient(...)` tears the subprocess down on cancel.
+                        verdicts = await asyncio.wait_for(
+                            agent.analyze_component(
+                                comp["component"], comp.get("installedVersion"),
+                                comp.get("ecosystem"), pend,
+                            ),
+                            timeout=settings.FP_SCA_COMPONENT_TIMEOUT_S,
+                        )
+                    except asyncio.TimeoutError as exc:
+                        # Convert the hang into a normal failure so TaskGroup tears
+                        # down the in-flight siblings and the run ends FAILED (the
+                        # outer handler writes aiError, /status resolves to 500).
+                        raise RuntimeError(
+                            f"SCA FP component {_unwrap(comp['component'])} timed out "
+                            f"after {settings.FP_SCA_COMPONENT_TIMEOUT_S}s"
+                        ) from exc
+                    # Persist this unit's verdicts immediately. Safe on the shared
+                    # session: this loop has no await, so no other task can run in the
+                    # middle of it.
+                    for v in verdicts:
+                        if sql_det.update_verdict(
+                            detection_id=v["detection_id"],
+                            false_positive=v.get("false_positive"),
+                            fp_reason=v.get("fp_reason"),
+                            fp_reasoning=v.get("fp_reasoning"),
+                            fp_confidence=v.get("fp_confidence"),
+                            exploitation_evidence=v.get("exploitation_evidence"),
+                            app_source=v.get("app_source"),
+                        ) is None:
+                            logger.warning(
+                                "SCA FP: verdict not persisted for detection %s "
+                                "(component %s, track %s)",
+                                v["detection_id"], comp["component"], self.track_id,
+                            )
+                    return comp, verdicts
+
+            # The first exception/timeout cancels the in-flight siblings and
+            # propagates; units that already finished keep their DB verdicts.
+            try:
+                async with asyncio.TaskGroup() as tg:
+                    tasks = [
+                        tg.create_task(_analyze(comp, pend))
+                        for comp, pend in pending_by_comp
+                    ]
+            except* Exception as eg:
+                # Log EVERY failure — under parallel load a burst (e.g. rate-limit
+                # errors) is exactly what we need to diagnose — then re-raise the
+                # first so the outer FAILED handler sees a plain exception, not a group.
+                for sub in eg.exceptions:
+                    logger.error(
+                        "SCA FP unit failed for track %s", self.track_id, exc_info=sub,
                     )
-                except asyncio.TimeoutError as exc:
-                    # Convert the hang into a normal failure so the run ends
-                    # (all-or-nothing, same as any other agent error): the outer
-                    # handler writes the file with aiError and marks the run FAILED,
-                    # so /status resolves to 500 instead of hanging in_progress.
-                    raise RuntimeError(
-                        f"SCA FP component {_unwrap(comp['component'])} timed out "
-                        f"after {settings.FP_SCA_COMPONENT_TIMEOUT_S}s"
-                    ) from exc
+                raise eg.exceptions[0]
+
+            # Reached only when EVERY fanned-out unit succeeded — build the write-back
+            # map keyed by (component, cve) so order does not matter. Seed it with the
+            # reused verdicts so the skipped-but-judged components are enriched into
+            # the report too, then layer this run's fresh verdicts on top.
+            verdict_by_key: dict[tuple, dict[str, Any]] = {
+                (comp["component"], (vuln.get("vulnerability") or vuln.get("cve"))): prior
+                for comp, vuln, prior in reused_units
+            }
+            for task in tasks:
+                comp, verdicts = task.result()
                 for v in verdicts:
                     verdict_by_key[(comp["component"], v["cve"])] = v
-                    sql_det.update_verdict(
-                        detection_id=v["detection_id"],
-                        false_positive=v.get("false_positive"),
-                        fp_reason=v.get("fp_reason"),
-                        fp_reasoning=v.get("fp_reasoning"),
-                        fp_confidence=v.get("fp_confidence"),
-                        exploitation_evidence=v.get("exploitation_evidence"),
-                        app_source=v.get("app_source"),
-                    )
 
             # enrich the ORIGINAL report in place (same shape we received) and push back
             if already_grouped:

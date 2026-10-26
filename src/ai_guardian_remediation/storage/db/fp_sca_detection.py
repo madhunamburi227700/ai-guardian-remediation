@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
 from ai_guardian_remediation.storage.db.db import Base
+from ai_guardian_remediation.storage.db.run_status import RunStatus
 
 
 class FPScaDetection(Base):
@@ -65,7 +66,12 @@ class SQLFPScaDetection:
 
         Each ``detection`` dict carries: detection_id, component, cve, and
         optionally ecosystem, installed_version/installedVersion, fixed_version/
-        fixedVersion, title, severity, cwe/cweList, and a metadata blob.
+        fixedVersion, title, severity, cwe/cweList, and a metadata blob. Verdict
+        fields (false_positive, fp_reason, fp_reasoning, fp_confidence,
+        exploitation_evidence, app_source) are optional too — present for rows
+        carried over from a prior run (reuse), absent (NULL) for rows about to be
+        analyzed — so a reused run's rows can be written in this one statement
+        instead of an insert followed by a per-row update.
         Returns the number of rows actually inserted.
         """
         if not detections:
@@ -87,6 +93,12 @@ class SQLFPScaDetection:
                     "severity": d.get("severity"),
                     "cwe": d.get("cwe") or d.get("cweList"),
                     "detection_metadata": d.get("metadata"),
+                    "false_positive": d.get("false_positive"),
+                    "fp_reason": d.get("fp_reason"),
+                    "fp_reasoning": d.get("fp_reasoning"),
+                    "fp_confidence": d.get("fp_confidence"),
+                    "exploitation_evidence": d.get("exploitation_evidence"),
+                    "app_source": d.get("app_source"),
                 }
             )
         try:
@@ -166,6 +178,84 @@ class SQLFPScaDetection:
         except Exception as exc:
             logging.error("Failed to fetch SCA detections for track %s: %s", track_id, exc)
             return []
+
+    def get_verdicts_by_file(
+        self,
+        findings_file_path: str,
+        commit_sha: str,
+        exclude_track_id: Optional[str] = None,
+    ) -> dict[tuple, dict[str, Any]]:
+        """Prior non-NULL verdicts from FINISHED runs of one file AT ONE COMMIT.
+
+        A verdict is only valid for the exact code it was made on — e.g. a CVE
+        judged a false positive because the vulnerable function is never called
+        stops being one the moment someone adds the call. SSD re-sends the same
+        ``findings_file_path`` across commits, so reuse MUST also match
+        ``commit_sha``; otherwise a verdict from commit A would be reused for
+        commits B, C, D and a now-real vulnerability would stay hidden.
+
+        Only terminal (completed/failed) runs are read — an in-progress run is still
+        writing its rows, so reusing from it would pick up a half-finished run.
+        Postgres ``DISTINCT ON`` returns the newest row per (component, cve) in a
+        single query (no per-run scan in Python), and the empty-reasoning guard
+        runs in SQL so the SQL result is exactly what we reuse. Returns
+        ``{(component, cve): verdict}``; empty on any error so the caller just
+        analyzes everything.
+        """
+        try:
+            from ai_guardian_remediation.storage.db.fp_analysis import FPAnalysis
+
+            query = (
+                self.session.query(FPScaDetection)
+                .join(FPAnalysis, FPScaDetection.track_id == FPAnalysis.track_id)
+                .filter(FPAnalysis.findings_file_path == findings_file_path)
+                .filter(FPAnalysis.commit_sha == commit_sha)
+                # Only settled runs — skip ones still in progress (their rows are
+                # still being written). RunStatus.terminal() is the source of truth.
+                .filter(FPAnalysis.status.in_(RunStatus.terminal()))
+                .filter(FPScaDetection.false_positive.isnot(None))
+                # Drop empty/whitespace reasoning in SQL (NULL trims to NULL, which
+                # is not > 0) so the newest-per-key row is also a usable verdict.
+                .filter(func.length(func.trim(FPScaDetection.fp_reasoning)) > 0)
+                .distinct(FPScaDetection.component, FPScaDetection.cve)
+                .order_by(
+                    FPScaDetection.component,
+                    FPScaDetection.cve,
+                    FPScaDetection.updated_at.desc(),
+                )
+            )
+            if exclude_track_id is not None:
+                query = query.filter(FPScaDetection.track_id != exclude_track_id)
+
+            out: dict[tuple, dict[str, Any]] = {}
+            for r in query.all():
+                out[(r.component, r.cve)] = {
+                    "cve": r.cve,
+                    "detection_id": r.detection_id,
+                    "false_positive": r.false_positive,
+                    "fp_reason": r.fp_reason,
+                    "fp_reasoning": r.fp_reasoning,
+                    "fp_confidence": r.fp_confidence,
+                    "exploitation_evidence": r.exploitation_evidence,
+                    "app_source": r.app_source,
+                }
+            return out
+        except Exception as exc:
+            logging.error(
+                "Failed to load prior SCA verdicts for file %s: %s",
+                findings_file_path, exc,
+            )
+            # A failed statement aborts the Postgres transaction; roll back so the
+            # next statement on this session (insert_detections) is not poisoned
+            # with "current transaction is aborted". A lookup failure must cost
+            # only a full re-analysis, not the whole run.
+            try:
+                self.session.rollback()
+            except Exception:
+                logging.exception(
+                    "Rollback after failed SCA verdict lookup also failed"
+                )
+            return {}
 
 
 def ensure_fp_sca_detection_schema(engine) -> None:
