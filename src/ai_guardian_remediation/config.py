@@ -1,7 +1,22 @@
+import math
 import os
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _positive_float_env(name: str, default: float) -> float:
+    """Read a positive, finite float from the environment; fail fast at import."""
+    raw = os.getenv(name, str(default))
+    try:
+        value = float(raw)
+    except ValueError:
+        raise RuntimeError(f"{name} must be a number of seconds, got {raw!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise RuntimeError(
+            f"{name} must be a finite number greater than 0, got {raw!r}"
+        )
+    return value
 
 
 # Stuff from the .env file comes here
@@ -22,7 +37,9 @@ class Settings:
 
     # OTEL settings
     TELEMETRY_ENABLED = os.getenv("TELEMETRY_ENABLED", "false").lower() == "true"
-    OTEL_ENDPOINT  = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+    OTEL_ENDPOINT = os.getenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317"
+    )
     OTEL_INTERVAL_MS = int(os.getenv("OTEL_METRIC_EXPORT_INTERVAL", "15000"))
 
     # Log-scrubbing — extend secret redaction WITHOUT a code change. Values here are
@@ -57,6 +74,10 @@ class Settings:
     if FP_MAX_CONCURRENCY < 1:
         raise ValueError("FP_MAX_CONCURRENCY must be >= 1")
 
+    # heartbeat mechanism for agents (seconds, may be fractional; validated at startup)
+    REMEDIATION_HEARTBEAT_INTERVAL = _positive_float_env(
+        "REMEDIATION_HEARTBEAT_INTERVAL", 30
+    )
 
 print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
 print(f"Database enabled: {Settings.DB_ENABLED}")

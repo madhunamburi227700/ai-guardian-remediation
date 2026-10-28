@@ -11,6 +11,7 @@ from ai_guardian_remediation.common.utils import (
     create_branch_name_for_sast_remediation,
     sanitize_for_branch_name,
     sanitize_rule_id,
+    resolve_repo_url
 )
 
 
@@ -119,8 +120,17 @@ class TestDetectProvider:
     def test_github_case_insensitive(self):
         assert detect_provider("https://GITHUB.COM/org/repo") == "github"
 
+    def test_bitbucket_detected(self):
+        assert detect_provider("https://bitbucket.org/org/repo") == "bitbucket"
+
+    def test_azure_detected(self):
+        assert detect_provider("https://dev.azure.com/org/proj/_git/repo") == "azure"
+
+    def test_azure_visualstudio_detected(self):
+        assert detect_provider("https://org.visualstudio.com/proj/_git/repo") == "azure"
+
     def test_unknown_provider(self):
-        assert detect_provider("https://bitbucket.org/org/repo") == "unknown"
+        assert detect_provider("https://example.com/org/repo") == "unknown"
 
     def test_gitlab_is_unknown(self):
         assert detect_provider("https://gitlab.com/org/repo") == "unknown"
@@ -137,13 +147,21 @@ class TestGenerateRepoUrl:
         url = generate_repo_url("GitHub", "org", "repo")
         assert url == "https://github.com/org/repo"
 
-    def test_non_github_raises(self):
-        with pytest.raises(ValueError, match="GitHub"):
-            generate_repo_url("gitlab", "org", "repo")
+    def test_bitbucket_url(self):
+        url = generate_repo_url("bitbucket", "org", "repo")
+        assert url == "https://bitbucket.org/org/repo"
 
-    def test_non_github_raises_for_bitbucket(self):
-        with pytest.raises(ValueError):
-            generate_repo_url("bitbucket", "org", "repo")
+    def test_azure_url(self):
+        url = generate_repo_url("azure", "myorg", "myrepo", project="myproj")
+        assert url == "https://dev.azure.com/myorg/myproj/_git/myrepo"
+
+    def test_azure_requires_project(self):
+        with pytest.raises(ValueError, match="project"):
+            generate_repo_url("azure", "org", "repo")
+
+    def test_unsupported_platform_raises(self):
+        with pytest.raises(ValueError, match="Unsupported platform"):
+            generate_repo_url("gitlab", "org", "repo")
 
 
 # ── sanitize_for_branch_name ──────────────────────────────────────────────────
@@ -253,3 +271,20 @@ class TestCreateBranchNameForSastRemediation:
         parts = name.split("-")
         # Should have at least: fix/semgrep, xss, 5, <random>
         assert len(parts) >= 3
+
+
+# ------ tests for resolve_repo_url() function ---------------
+
+
+class TestResolveRepoUrl:
+    def test_github_uses_organization(self):
+        assert resolve_repo_url("github", "org", "repo") == "https://github.com/org/repo"
+
+    def test_azure_swaps_org_and_project(self):
+        # `organization` is really the Azure project; azure_organization is the org
+        url = resolve_repo_url("azure", "myproj", "myrepo", azure_organization="myorg")
+        assert url == "https://dev.azure.com/myorg/myproj/_git/myrepo"
+
+    def test_azure_requires_azure_organization(self):
+        with pytest.raises(ValueError, match="azure_organization"):
+            resolve_repo_url("azure", "myproj", "myrepo")

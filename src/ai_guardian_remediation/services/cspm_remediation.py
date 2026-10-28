@@ -14,7 +14,10 @@ from ai_guardian_remediation.common.cspm_mcp_client import (
 )
 from ai_guardian_remediation.common.event_streamer import EventStreamer
 from ai_guardian_remediation.common.git_manager import GitRepoManager
-from ai_guardian_remediation.common.utils import get_clone_directory_name, resolve_repo_url
+from ai_guardian_remediation.common.utils import (
+    get_clone_directory_name,
+    resolve_repo_url,
+)
 from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.core.agents.cspm_remediation import (
     DEFAULT_CLONE_TMP_DIRECTORY,
@@ -103,7 +106,9 @@ class CSPMRemediationService:
             self.clone_path = ""
             self.git_manager = None
         else:
-            self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
+            self.git_remote_url = resolve_repo_url(
+                platform, organization, repository, azure_organization
+            )
             self.branch = branch
             self.clone_path = self._get_cloned_path(
                 branch, rule, file_path, line_no, vulnerability_id, remediation_id
@@ -123,12 +128,12 @@ class CSPMRemediationService:
 
     def _can_fetch_networkmap(self) -> bool:
         return bool(
-            settings.CSPM_MCP_BASE_URL
-            and self.artifact_sha
-            and self.context != "cloud"
+            settings.CSPM_MCP_BASE_URL and self.artifact_sha and self.context != "cloud"
         )
 
-    def _extract_resource_params(self, networkmap_response: NetworkMapResponse) -> Dict[str, str]:
+    def _extract_resource_params(
+        self, networkmap_response: NetworkMapResponse
+    ) -> Dict[str, str]:
         """Extract cloudProvider, cloudAccountName and first resource id from network map."""
         params: Dict[str, str] = {}
         if not networkmap_response.data.deployments:
@@ -166,9 +171,7 @@ class CSPMRemediationService:
 
     def _can_fetch_blast_radius_direct(self) -> bool:
         return bool(
-            settings.CSPM_MCP_BASE_URL
-            and self.resource_id
-            and self.context == "cloud"
+            settings.CSPM_MCP_BASE_URL and self.resource_id and self.context == "cloud"
         )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
@@ -185,7 +188,9 @@ class CSPMRemediationService:
         clone_dir = get_clone_directory_name(
             self.git_remote_url, branch, rule, file_path
         )
-        return os.path.join(DEFAULT_CLONE_TMP_DIRECTORY, DEFAULT_REMEDIATION_SUB_DIR, clone_dir)
+        return os.path.join(
+            DEFAULT_CLONE_TMP_DIRECTORY, DEFAULT_REMEDIATION_SUB_DIR, clone_dir
+        )
 
     # Audit details section for the remediation event
     def _audit_details(self):
@@ -204,8 +209,8 @@ class CSPMRemediationService:
         message_type: str = "start_generate",
         user_message: str = None,
     ):
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
         succeeded = False
         agent_failed = False
         failure_reason = None
@@ -219,13 +224,16 @@ class CSPMRemediationService:
             blast_radius = ""
 
             if message_type == "start_generate":
-
                 # Audit event for Remediation Request
                 audit.emit_event(
                     event_name=audit.REMEDIATION_REQUESTED_EVENT,
                     status=audit.EVENT_TRIGGERED,
                     message=f"CSPM remediation requested for rule {self.rule}"
-                    + (f" in {self.git_remote_url} (branch: {self.branch})" if self.context != "cloud" else f" on resource {self.resource_id}"),
+                    + (
+                        f" in {self.git_remote_url} (branch: {self.branch})"
+                        if self.context != "cloud"
+                        else f" on resource {self.resource_id}"
+                    ),
                     track_id=track_id,
                     team_id=self.team_id,
                     details=self._audit_details(),
@@ -275,14 +283,31 @@ class CSPMRemediationService:
                 # ── Code flow: clone repo ─────────────────────────────────────────
                 if self.context != "cloud":
                     if self.git_manager:
-                        yield streamer.emit("debug", f"Cloning repo {self.git_remote_url}")
-                        is_cloned = self.git_manager.clone_repo()
+                        yield streamer.emit(
+                            "debug", f"Cloning repo {self.git_remote_url}"
+                        )
+
+                        is_cloned = None
+
+                        async for result, event in streamer.clone_repo_event(self.git_manager):
+                            if event is not None:
+                                yield event
+                            else:
+                                is_cloned = result
                         if not is_cloned:
-                            raise Exception("Repository could not be cloned. Check URL or access rights.")
+                            raise Exception(
+                                "Repository could not be cloned. Check URL or access rights."
+                            )
                         yield streamer.emit("debug", "Repo cloned successfully")
 
-                    if self.clone_path and not os.path.exists(self.clone_path) and self.git_manager:
-                        raise Exception(f"Cloned directory not found for repository {self.git_remote_url}")
+                    if (
+                        self.clone_path
+                        and not os.path.exists(self.clone_path)
+                        and self.git_manager
+                    ):
+                        raise Exception(
+                            f"Cloned directory not found for repository {self.git_remote_url}"
+                        )
 
                 # Audit event for Remediation Started
                 audit.emit_event(
@@ -296,7 +321,9 @@ class CSPMRemediationService:
 
                 if self._can_fetch_networkmap():
                     # Standard flow: networkmap → resource params → blast radius
-                    yield streamer.emit("debug", "Fetching infrastructure context from CSPM MCP...")
+                    yield streamer.emit(
+                        "debug", "Fetching infrastructure context from CSPM MCP..."
+                    )
                     try:
                         nm_resp = await asyncio.to_thread(self._fetch_networkmap_sync)
                         if nm_resp:
@@ -309,24 +336,38 @@ class CSPMRemediationService:
                         yield streamer.emit("debug", "Infrastructure context fetched")
                     except Exception as e:
                         logger.warning("Live fetch from CSPM MCP failed: %s", e)
-                        yield streamer.emit("debug", f"Infrastructure fetch failed: {e}. Proceeding without context.")
+                        yield streamer.emit(
+                            "debug",
+                            f"Infrastructure fetch failed: {e}. Proceeding without context.",
+                        )
 
                 elif self._can_fetch_blast_radius_direct():
                     # Cloud flow: fetch blast radius directly using resource_id
-                    yield streamer.emit("debug", "Fetching blast radius for cloud remediation...")
+                    yield streamer.emit(
+                        "debug", "Fetching blast radius for cloud remediation..."
+                    )
                     try:
-                        blast_radius = await asyncio.to_thread(self._fetch_blast_radius_sync, {
-                            "resourceId": self.resource_id,
-                            "cloudProvider": self.cloud_provider,
-                            "cloudAccountName": self.cloud_name,
-                        })
+                        blast_radius = await asyncio.to_thread(
+                            self._fetch_blast_radius_sync,
+                            {
+                                "resourceId": self.resource_id,
+                                "cloudProvider": self.cloud_provider,
+                                "cloudAccountName": self.cloud_name,
+                            },
+                        )
                         if blast_radius:
                             yield streamer.emit("debug", "Blast radius fetched")
                         else:
-                            yield streamer.emit("debug", "Blast radius fetch returned empty. Proceeding with details only.")
+                            yield streamer.emit(
+                                "debug",
+                                "Blast radius fetch returned empty. Proceeding with details only.",
+                            )
                     except Exception as e:
                         logger.warning("Direct blast-radius fetch failed: %s", e)
-                        yield streamer.emit("debug", f"Blast radius fetch failed: {e}. Proceeding with details only.")
+                        yield streamer.emit(
+                            "debug",
+                            f"Blast radius fetch failed: {e}. Proceeding with details only.",
+                        )
 
             if user_message and message_type == "followup":
                 streamer.emit("user", user_message)
@@ -346,12 +387,17 @@ class CSPMRemediationService:
                 details=self.details,
             )
 
-            async for data in agent.generate_fix(
-                session_id=session_id,
-                message_type=message_type,
-                user_message=user_message,
+            async for data, event in streamer.stream(
+                agent.generate_fix(
+                    session_id=session_id,
+                    message_type=message_type,
+                    user_message=user_message,
+                )
             ):
-                yield streamer.emit(raw_data=data)
+                yield event
+
+                if data is None:  # heartbeat, nothing to check
+                    continue
 
                 # Save the Claude Code session on the row as soon as it starts, so
                 # follow-ups and approvals can find this remediation by session.
@@ -373,7 +419,7 @@ class CSPMRemediationService:
                 # Detect agent-level failures (e.g. usage-limit hit) that the SDK reports
                 # via a result message instead of raising an exception, so they get
                 # logged to the audit trail even though the stream technically "succeeds".
-                if data.get("type") == "result":
+                if isinstance(data, dict) and data.get("type") == "result":
                     total_tokens = data.get("total_tokens", 0) or 0
                     claude_session_id = data.get("session_id") or claude_session_id
                     if data.get("is_error"):
@@ -390,9 +436,15 @@ class CSPMRemediationService:
                 raise Exception(failure_reason)
 
             if self.git_manager and self.clone_path:
-                diff = self.git_manager.calculate_branch_diff(
-                    self.git_manager.get_current_branch()
-                )
+                diff = None
+                async for result, event in streamer.calculate_diff_event(
+                    self.git_manager, self.git_manager.get_current_branch()
+                ):
+                    if event is not None:
+                        yield event
+                    else:
+                        diff = result
+
                 if diff:
                     yield streamer.emit("diff", diff)
 

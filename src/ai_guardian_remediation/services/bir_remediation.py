@@ -54,7 +54,7 @@ class BIRRemediationService:
             "in_dockerfile": str(in_dockerfile),
             "line_number": line_number,
             "docker_instruction": docker_instruction,
-            "vulnerabilities": vulnerabilities
+            "vulnerabilities": vulnerabilities,
         }
         self.vulnerability_id = vulnerability_id
         self.remediation_id = remediation_id
@@ -88,8 +88,8 @@ class BIRRemediationService:
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
     ):
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
         succeeded = False
         agent_failed = False
         failure_reason = None
@@ -99,7 +99,6 @@ class BIRRemediationService:
 
         try:
             if message_type == "start_generate":
-
                 # Audit event for Remediate Request
                 audit.emit_event(
                     event_name=audit.REMEDIATION_REQUESTED_EVENT,
@@ -157,10 +156,19 @@ class BIRRemediationService:
             if user_message and message_type == "followup":
                 streamer.emit("user", user_message)
 
-            async for data in self.agent.solutionize(
-                session_id, self.dockerfile, self.vulnerability, message_type, user_message
+            async for data, event in streamer.stream(
+                self.agent.solutionize(
+                    session_id,
+                    self.dockerfile,
+                    self.vulnerability,
+                    message_type,
+                    user_message,
+                )
             ):
-                yield streamer.emit(raw_data=data)
+                yield event
+
+                if data is None:  # heartbeat, nothing to check
+                    continue
 
                 # Save the Claude Code session on the row as soon as it starts, so
                 # follow-ups and approvals can find this remediation by session.

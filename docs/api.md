@@ -36,6 +36,11 @@ data: <compact-json>\n\n
 | `diff` | `content` | Unified / textual working-tree diff |
 | `error` | `error` | Failure message |
 | `done` | — | Stream finished |
+| `progress` | `stage`, `data` | Heartbeat sent when the agent is silent for `REMEDIATION_HEARTBEAT_INTERVAL` seconds (default 30). Stages: `analyzing`, `cloning`, `generating_diff`. Not saved in the conversation; clients can ignore it. |
+
+Frames are UTF-8 JSON (`ensure_ascii=False`): non-ASCII characters are sent as-is, not as `\uXXXX` escapes.
+
+Heartbeat texts are fixed per stage. If the client disconnects, the streaming agent task is cancelled, but an in-flight git clone/diff thread cannot be interrupted and finishes in the background.
 
 Agent payloads may also be passed through as raw JSON via `EventStreamer.emit(raw_data=...)`.
 

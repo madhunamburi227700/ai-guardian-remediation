@@ -8,10 +8,21 @@ from ai_guardian_remediation.storage.db.remediation import Status
 
 class TestNoOpDatabaseManager:
     @pytest.mark.asyncio
-    async def test_save_returns_none(self):
+    async def test_save_returns_remediation_id(self):
         mgr = NoOpDatabaseManager()
         result = await mgr.save_remediation("rem-1", "vuln-1", "hub-1", Status.STARTED)
+        assert result == "rem-1"
+
+    @pytest.mark.asyncio
+    async def test_save_returns_none_when_no_id(self):
+        mgr = NoOpDatabaseManager()
+        result = await mgr.save_remediation(None, "vuln-1", "hub-1", Status.STARTED)
         assert result is None
+
+    @pytest.mark.asyncio
+    async def test_save_vulnerability_returns_none(self):
+        mgr = NoOpDatabaseManager()
+        assert await mgr.save_vulnerability(vulnerability_id="vuln-1") is None
 
     @pytest.mark.asyncio
     async def test_accepts_any_args(self):

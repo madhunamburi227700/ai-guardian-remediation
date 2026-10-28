@@ -81,7 +81,7 @@ Client (SSD UI / API)
    Bitbucket)                        + S3 (FP)
                 │
                 ▼
-         SSE stream (diff / content / done)
+         SSE stream (diff / content / progress / done)
                 │
          mode=apply → commit + PR
 ```
@@ -117,6 +117,7 @@ Settings are loaded from environment / `.env` via `src/ai_guardian_remediation/c
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4317` | OTLP gRPC endpoint |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Metric export interval (ms) |
 | `FP_ALLOWED_GIT_HOSTS` | empty | Comma-separated allowlist for FP clone URLs |
+| `REMEDIATION_HEARTBEAT_INTERVAL` | `30` | Seconds of agent silence before a `progress` heartbeat is streamed; may be fractional, must be greater than 0 (invalid values stop startup) |
 
 Claude authentication is **not** defined in `config.py`; the Claude CLI / Agent SDK reads process environment (for example `ANTHROPIC_API_KEY`).
 

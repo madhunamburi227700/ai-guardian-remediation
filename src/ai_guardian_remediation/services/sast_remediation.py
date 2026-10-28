@@ -66,7 +66,9 @@ class SASTRemediationService:
     ):
         # TODO: Verify that this url is github and is able to get the root url
         # TODO: Some initial checks
-        self.git_remote_url = resolve_repo_url(platform, organization, repository, azure_organization)
+        self.git_remote_url = resolve_repo_url(
+            platform, organization, repository, azure_organization
+        )
         self.platform = platform
         self.organization = organization
         self.repository = repository
@@ -145,8 +147,8 @@ class SASTRemediationService:
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
     ):
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
         succeeded = False
         agent_failed = False
         failure_reason = None
@@ -156,7 +158,6 @@ class SASTRemediationService:
 
         try:
             if message_type == "start_generate":
-
                 # Audit event for remediation requested
                 audit.emit_event(
                     event_name=audit.REMEDIATION_REQUESTED_EVENT,
@@ -205,7 +206,12 @@ class SASTRemediationService:
                     "debug", f"The repo {self.git_remote_url} is about to be cloned"
                 )
 
-                is_cloned = self.git_manager.clone_repo()
+                is_cloned = None
+                async for result, event in streamer.clone_repo_event(self.git_manager):
+                    if event is not None:
+                        yield event
+                    else:
+                        is_cloned = result  # get the result of the clone_repo operation
                 if not is_cloned:
                     raise Exception(
                         "The repository could not be cloned, check repository URL or access rights"
@@ -234,10 +240,13 @@ class SASTRemediationService:
                     f"The cloned directory could not be found for repository {self.git_remote_url}"
                 )
 
-            async for data in self.agent.generate_fix(
-                session_id, message_type, user_message
+            async for data, event in streamer.stream(
+                self.agent.generate_fix(session_id, message_type, user_message)
             ):
-                yield streamer.emit(raw_data=data)
+                yield event
+
+                if data is None:  # heartbeat, nothing to check
+                    continue
 
                 # Save the Claude Code session on the row as soon as it starts, so
                 # follow-ups and approvals can find this remediation by session.
@@ -289,9 +298,14 @@ class SASTRemediationService:
                     Status.FAILED,
                 )
             else:
-                diff: str = self.git_manager.calculate_branch_diff(
-                    self.git_manager.get_current_branch()
-                )
+                diff = None
+                async for result, event in streamer.calculate_diff_event(
+                    self.git_manager, self.git_manager.get_current_branch()
+                ):
+                    if event is not None:
+                        yield event
+                    else:
+                        diff = result  # get the result of the calculate_diff operation
                 if diff:
                     yield streamer.emit("diff", diff)
 
@@ -341,8 +355,8 @@ class SASTRemediationService:
 
     async def process_approval(self, session_id: str = None):
         self.db_manager.bind_session(session_id)
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
 
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")

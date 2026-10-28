@@ -146,8 +146,8 @@ class CVERemediationService:
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
     ):
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
         agent_failed = False
         failure_reason = None
         total_tokens = 0
@@ -156,7 +156,6 @@ class CVERemediationService:
 
         try:
             if message_type == "start_generate":
-
                 # Audit event for remediation requested
                 audit.emit_event(
                     event_name=audit.REMEDIATION_REQUESTED_EVENT,
@@ -203,7 +202,14 @@ class CVERemediationService:
                     "debug", f"The repo {self.git_remote_url} is about to be cloned"
                 )
 
-                is_cloned = self.git_manager.clone_repo()
+                is_cloned = None
+
+                async for result, event in streamer.clone_repo_event(self.git_manager):
+                    if event is not None:
+                        yield event
+                    else:
+                        is_cloned = result
+
                 if not is_cloned:
                     raise Exception(
                         "The repository could not be cloned, try checking whether the token entered has the right permissions"
@@ -232,10 +238,15 @@ class CVERemediationService:
                     f"The cloned directory could not be found for repository {self.git_remote_url}"
                 )
 
-            async for data in self.agent.solutionize(
-                session_id, self.cve_id, self.package, message_type, user_message
+            async for data, event in streamer.stream(
+                self.agent.solutionize(
+                    session_id, self.cve_id, self.package, message_type, user_message
+                )
             ):
-                yield streamer.emit(raw_data=data)
+                yield event
+
+                if data is None:  # heartbeat, nothing to check
+                    continue
 
                 # Save the Claude Code session on the row as soon as it starts, so
                 # follow-ups and approvals can find this remediation by session.
@@ -286,9 +297,18 @@ class CVERemediationService:
                     Status.FAILED,
                 )
             else:
-                diff: str = self.git_manager.calculate_branch_diff(self.branch)
 
-                if diff != "":
+                diff = None
+
+                async for result, event in streamer.calculate_diff_event(
+                    self.git_manager, self.branch
+                ):
+                    if event is not None:
+                        yield event
+                    else:
+                        diff = result
+
+                if diff:
                     yield streamer.emit("diff", diff)
 
                 await self.db_manager.save_remediation(
@@ -337,8 +357,8 @@ class CVERemediationService:
 
     async def apply_fix(self, session_id: str = None):
         self.db_manager.bind_session(session_id)
-        streamer = EventStreamer()
         track_id = self.remediation_id or self.vulnerability_id or str(uuid.uuid4())
+        streamer = EventStreamer(track_id=track_id)
 
         try:
             yield streamer.emit("debug", "Starting the process of creating a PR")
