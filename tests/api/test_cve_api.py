@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ai_guardian_remediation.api import cve_remediation
+from ai_guardian_remediation.api.cve_remediation import BulkFixRequest
 
 test_app = FastAPI()
 test_app.include_router(cve_remediation.router)
@@ -94,3 +95,91 @@ class TestFixRequest:
             scan_id="scan-1", project_id="project-1", project_name="myproject",
         )
         assert req.session_id == expected
+
+
+class TestBulkFixRequest:
+    def _make_payload(self, cve_ids):
+        return {
+            "token": "ghp_testtoken",
+            "platform": "github",
+            "organization": "myorg",
+            "repository": "myrepo",
+            "vulnerability_id": "vuln-cve-001",
+            "team_id": "team-001",
+            "cve_ids": cve_ids,
+            "package": "requests",
+            "message_type": "start_generate",
+        }
+
+    def test_duplicate_cves_are_removed(self):
+        payload = self._make_payload([
+            "CVE-2024-12345",
+            "CVE-2024-12345",
+            "CVE-2024-67890",
+        ])
+
+        request = BulkFixRequest(**payload)
+
+        assert request.cve_ids == [
+            "CVE-2024-12345",
+            "CVE-2024-67890",
+        ]
+
+    def test_duplicate_cves_are_removed_case_insensitively(self):
+        payload = self._make_payload([
+            "CVE-2024-12345",
+            "cve-2024-12345",
+            "CVE-2024-67890",
+        ])
+
+        request = BulkFixRequest(**payload)
+
+        assert request.cve_ids == [
+            "CVE-2024-12345",
+            "CVE-2024-67890",
+        ]
+
+    def test_normalization_logs_warning(self, caplog):
+        with caplog.at_level("WARNING"):
+            BulkFixRequest(**self._make_payload(["CVE-1", "cve-1", ""]))
+
+        assert "cve_ids normalized" in caplog.text
+
+    def test_blank_cves_are_removed(self):
+        payload = self._make_payload([
+            "CVE-2024-12345",
+            "",
+            "   ",
+            "CVE-2024-67890",
+        ])
+
+        request = BulkFixRequest(**payload)
+
+        assert request.cve_ids == [
+            "CVE-2024-12345",
+            "CVE-2024-67890",
+        ]
+
+    def test_only_duplicates_keep_first_occurrence(self):
+        payload = self._make_payload([
+            "CVE-2024-12345",
+            "CVE-2024-12345",
+            "CVE-2024-12345",
+        ])
+
+        request = BulkFixRequest(**payload)
+
+        assert request.cve_ids == ["CVE-2024-12345"]
+
+    def test_empty_cve_list_is_rejected(self):
+        payload = self._make_payload([])
+
+        with pytest.raises(ValueError, match="cve_ids must contain at least one"):
+            BulkFixRequest(**payload)
+
+    def test_cve_list_with_only_blanks_is_rejected(self):
+        payload = self._make_payload(["", "   "])
+
+        with pytest.raises(ValueError, match="cve_ids must contain at least one"):
+            BulkFixRequest(**payload)
+

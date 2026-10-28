@@ -85,10 +85,38 @@ class BulkFixRequest(BaseModel):
         return v
 
     @field_validator("cve_ids")
-    def cve_ids_must_be_non_empty(cls, v):
-        if not v:
+    @classmethod
+    def validate_and_normalize_cve_ids(cls, v):
+        """Strip, drop blank entries, and de-duplicate (case-insensitive, first occurrence wins)."""
+        seen = set()
+        unique = []
+        blank_count = 0
+        duplicates = []
+        for raw in v:
+            cve = raw.strip()
+            if not cve:
+                blank_count += 1
+                continue
+            key = cve.casefold()
+            if key in seen:
+                duplicates.append(cve)
+                continue
+            seen.add(key)
+            unique.append(cve)
+
+        if blank_count or duplicates:
+            logging.warning(
+                "cve_ids normalized: dropped %d blank entries and %d duplicates %s (kept %d of %d)",
+                blank_count,
+                len(duplicates),
+                duplicates,
+                len(unique),
+                len(v),
+            )
+
+        if not unique:
             raise ValueError("cve_ids must contain at least one CVE/GHSA ID")
-        return v
+        return unique
 
 
 class ModeFix(str, Enum):
