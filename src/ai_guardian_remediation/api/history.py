@@ -65,6 +65,9 @@ _DETAIL_FIELDS = {
     "line_number": "line_number",
     "docker_instruction": "docker_instruction",
     "vulnerabilities": "vulnerabilities",
+    # HBOM — scan config, for UI navigation back to the HBOM scan.
+    "config_id": "config_id",
+    "config_name": "config_name",
 }
 
 
