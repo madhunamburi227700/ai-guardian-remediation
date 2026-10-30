@@ -47,6 +47,7 @@ class CSPMRemediationRequest(BaseModel):
     item_id: Optional[str] = None
     cloud_provider: Optional[str] = None
     cloud_name: Optional[str] = None
+    service_name: Optional[str] = None
     affected_resource: Optional[str] = None
     details: Optional[str] = None  # JSON string of all resource data
 
@@ -96,6 +97,7 @@ async def cspm_remediation(
             item_id=input.item_id,
             cloud_provider=input.cloud_provider,
             cloud_name=input.cloud_name,
+            service_name=input.service_name,
             affected_resource=input.affected_resource,
             details=input.details,
             context=context,

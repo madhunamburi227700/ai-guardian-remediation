@@ -183,8 +183,10 @@ class DatabaseManager:
 
         # Cloud (CSPM) findings have no project and arrive with project_id "".
         # Store NULL instead so scans.project_id doesn't reference a missing
-        # projects row.
+        # projects row. Same for scan_id "", which would otherwise make
+        # vulnerabilities.scan_id reference a scans row that was never created.
         project_id = project_id or None
+        scan_id = scan_id or None
 
         # Insert parents first so the vulnerabilities.scan_id ->
         # scans.scan_id -> projects.project_id foreign keys resolve.

@@ -18,15 +18,19 @@ class FixRequest(BaseModel):
     vulnerability_id: str
     team_id: str
     session_id: Optional[str] = None
-    scan_id: str
+    scan_id: Optional[str] = None
     scan_type: Optional[str] = None
-    project_id: str
-    project_name: str
+    project_id: Optional[str] = None
+    project_name: Optional[str] = None
     severity: Optional[str] = None
     vulnerability_description: Optional[str] = None
     context_type: Optional[str] = None
     started_by: Optional[str] = None
     integrator_account_id: Optional[str] = None
+    artifact_tag: Optional[str] = None
+    artifact_sha: Optional[str] = None
+    artifact_name: Optional[str] = None
+    repository: Optional[str] = None
     dockerfile: str
     component: str
     version: str
@@ -88,6 +92,10 @@ async def fix(
             context_type=input.context_type,
             started_by=input.started_by,
             integrator_account_id=input.integrator_account_id,
+            artifact_tag=input.artifact_tag,
+            artifact_sha=input.artifact_sha,
+            artifact_name=input.artifact_name,
+            repository=input.repository,
         )
 
         match mode:

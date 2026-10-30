@@ -57,6 +57,7 @@ class CSPMRemediationService:
         item_id: Optional[str] = None,
         cloud_provider: Optional[str] = None,
         cloud_name: Optional[str] = None,
+        service_name: Optional[str] = None,
         affected_resource: Optional[str] = None,
         details: Optional[str] = None,
         context: Optional[str] = None,
@@ -95,6 +96,7 @@ class CSPMRemediationService:
         self.resource_id = item_id or ""
         self.cloud_provider = cloud_provider or ""
         self.cloud_name = cloud_name or ""
+        self.service_name = service_name or ""
         self.affected_resource = affected_resource or ""
         self.details = details or ""
         self.context = context  # "cloud" | "code" | None
@@ -249,6 +251,7 @@ class CSPMRemediationService:
                     "item_id": self.resource_id,
                     "cloud_provider": self.cloud_provider,
                     "cloud_name": self.cloud_name,
+                    "service_name": self.service_name,
                     "affected_resource": self.affected_resource,
                     "details": self.details,
                     "platform": self.platform,

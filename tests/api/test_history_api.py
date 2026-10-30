@@ -27,6 +27,7 @@ COMMON_FIELDS = {
     "session_id",
     "context_type",
     "started_by",
+    "team_id",
     "integrator_account_id",
     "start_time",
     "pr_link",
@@ -42,6 +43,7 @@ def _remediation(**overrides):
         session_id="sess-1",
         context_type="PROJECT",
         started_by="user@example.com",
+        team_id="team-1",
         integrator_account_id=None,
         created_at=datetime(2026, 10, 12, tzinfo=timezone.utc),
         pr_link=None,
@@ -157,6 +159,7 @@ class TestHistoryFields:
             "item_id": "aws.ec2.us-west-2",
             "cloud_provider": "aws",
             "cloud_name": "San-account",
+            "service_name": "ec2",
             "affected_resource": "us-west-2",
             "details": '{"region": "us-west-2"}',
             "platform": None,
@@ -177,13 +180,14 @@ class TestHistoryFields:
 
         [entry] = _get_history()
 
-        expected = (COMMON_FIELDS | set(details) | {"line_number"}) - {"line_no"}
+        # Raw cloud resource data is stored but not exposed by the history API.
+        hidden = {"item_id", "affected_resource", "details"}
+        expected = (COMMON_FIELDS | set(details) | {"line_number"}) - {"line_no"} - hidden
         assert set(entry) == expected
         assert entry["cloud_provider"] == "aws"
         assert entry["cloud_name"] == "San-account"
-        assert entry["affected_resource"] == "us-west-2"
-        assert entry["item_id"] == "aws.ec2.us-west-2"
-        assert entry["details"] == '{"region": "us-west-2"}'
+        assert entry["service_name"] == "ec2"
+        assert hidden.isdisjoint(entry)
         # Null values are returned, not dropped.
         assert entry["project_id"] is None
         assert entry["project_name"] is None
@@ -201,6 +205,10 @@ class TestHistoryFields:
             "line_number": 7,
             "docker_instruction": "RUN apt-get install openssl",
             "vulnerabilities": [{"id": "CVE-2024-1234"}],
+            "artifact_tag": "v1.2.3",
+            "artifact_sha": "sha256:abc123",
+            "artifact_name": "opsmx/demo-app",
+            "repository": "opsmx/demo-app",
         }
         history_rows.append((
             _vulnerability(details, type=None),
@@ -214,6 +222,11 @@ class TestHistoryFields:
         assert set(entry) == COMMON_FIELDS | set(details)
         assert entry["line_number"] == 7
         assert entry["vulnerabilities"] == [{"id": "CVE-2024-1234"}]
+        assert entry["artifact_tag"] == "v1.2.3"
+        assert entry["repository"] == "opsmx/demo-app"
+        assert entry["artifact_sha"] == "sha256:abc123"
+        assert entry["artifact_name"] == "opsmx/demo-app"
+        assert entry["team_id"] == "team-1"
 
     def test_unlisted_detail_keys_are_not_returned(self, history_rows):
         history_rows.append((

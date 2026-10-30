@@ -50,6 +50,8 @@ _DETAIL_FIELDS = {
     "artifact_sha": "artifact_sha",
     "commit_sha": "commit_sha",
     "cloud_provider": "cloud_provider",
+    "cloud_name": "cloud_name",
+    "service_name": "service_name",
     # CBOM
     "asset_name": "asset_name",
     "asset_type": "asset_type",
@@ -65,6 +67,8 @@ _DETAIL_FIELDS = {
     "line_number": "line_number",
     "docker_instruction": "docker_instruction",
     "vulnerabilities": "vulnerabilities",
+    "artifact_tag": "artifact_tag",
+    "artifact_name": "artifact_name",
     # HBOM — scan config, for UI navigation back to the HBOM scan.
     "config_id": "config_id",
     "config_name": "config_name",
@@ -139,6 +143,7 @@ async def get_remediation_history(team_id: str) -> List[dict]:
                 "session_id": remediation.session_id,
                 "context_type": remediation.context_type,
                 "started_by": remediation.started_by,
+                "team_id": remediation.team_id,
                 "integrator_account_id": remediation.integrator_account_id,
                 "start_time": remediation.created_at,
                 "pr_link": remediation.pr_link,

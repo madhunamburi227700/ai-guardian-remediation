@@ -44,6 +44,10 @@ class BIRRemediationService:
         context_type: Optional[str] = None,
         started_by: Optional[str] = None,
         integrator_account_id: Optional[str] = None,
+        artifact_tag: Optional[str] = None,
+        artifact_sha: Optional[str] = None,
+        artifact_name: Optional[str] = None,
+        repository: Optional[str] = None,
     ):
         self.dockerfile = dockerfile
         self.vulnerability = {
@@ -68,6 +72,11 @@ class BIRRemediationService:
         self.context_type = context_type
         self.started_by = started_by
         self.integrator_account_id = integrator_account_id
+        # History-only metadata; not part of the vulnerability sent to the agent.
+        self.artifact_tag = artifact_tag
+        self.artifact_sha = artifact_sha
+        self.artifact_name = artifact_name
+        self.repository = repository
 
         self.db_manager = (
             DatabaseManager(Session()) if settings.DB_ENABLED else NoOpDatabaseManager()
@@ -118,6 +127,10 @@ class BIRRemediationService:
                     "line_number": self.vulnerability["line_number"],
                     "docker_instruction": self.vulnerability["docker_instruction"],
                     "vulnerabilities": self.vulnerability["vulnerabilities"],
+                    "artifact_tag": self.artifact_tag,
+                    "artifact_sha": self.artifact_sha,
+                    "artifact_name": self.artifact_name,
+                    "repository": self.repository,
                 }
                 await self.db_manager.save_vulnerability(
                     vulnerability_id=self.vulnerability_id,
