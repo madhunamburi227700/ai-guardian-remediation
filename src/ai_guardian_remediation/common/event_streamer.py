@@ -42,6 +42,14 @@ class EventStreamer:
         else:
             data = self.prepare_message(message_type, text)
 
+        if raw_data is None:
+            # Progress notes shown in the UI ("repo cloned", "PR created", errors)
+            # never reached the logs before; mirror them at DEBUG.
+            logger.debug(
+                "stream_event: %s", text,
+                extra={"event": f"stream_{message_type}"},
+            )
+
         json_event = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
         if persist:
             self.events.append(json_event)

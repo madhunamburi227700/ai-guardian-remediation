@@ -112,6 +112,7 @@ class ClaudeCodeFalsePositiveAgent(FalsePositiveAgent):
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
+            logger.debug("Sending prompt to agent: %s", prompt, extra={"event": "agent_prompt", "agent": "FP"})
             await client.query(prompt)
             async for message in client.receive_response():
                 if isinstance(message, AssistantMessage):

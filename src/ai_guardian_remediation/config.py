@@ -35,6 +35,10 @@ class Settings:
     CSPM_MCP_TIMEOUT_SECONDS = int(os.getenv("CSPM_MCP_TIMEOUT_SECONDS", "30"))
     TRACE_TO_LANGFUSE = os.getenv("TRACE_TO_LANGFUSE", "false").lower() == "true"
 
+    # Logging. JSON logging is always on (it feeds Elasticsearch) and is NOT tied to
+    # TELEMETRY_ENABLED, which only controls OTEL metrics.
+    LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
     # OTEL settings
     TELEMETRY_ENABLED = os.getenv("TELEMETRY_ENABLED", "false").lower() == "true"
     OTEL_ENDPOINT = os.getenv(
@@ -78,10 +82,5 @@ class Settings:
     REMEDIATION_HEARTBEAT_INTERVAL = _positive_float_env(
         "REMEDIATION_HEARTBEAT_INTERVAL", 30
     )
-
-print(f"Using Claude model: {Settings.CLAUDE_CODE_MODEL}")
-print(f"Database enabled: {Settings.DB_ENABLED}")
-print(f"CSPM MCP base URL: {Settings.CSPM_MCP_BASE_URL}")
-
 
 settings = Settings()

@@ -1,0 +1,75 @@
+# Fluent Bit values for shipping ai-guardian-remediation logs to Elasticsearch.
+# EXAMPLE for one environment: change the Path namespace (_ssd_), Host and Index
+# below for each cluster.
+#
+# The service writes one ECS JSON object per line, so the parsed fields
+# (@timestamp, log.level, run_id, track_id, ...) are merged at the TOP level of
+# the document and can be searched directly, e.g.  run_id : "<id>".
+kind: DaemonSet
+
+envFrom:
+  - secretRef:
+      name: es-credentials          # must contain ES_USER and ES_PASSWORD
+
+config:
+  service: |
+    [SERVICE]
+        Daemon Off
+        Flush 1
+        Log_Level info
+        Parsers_File /fluent-bit/etc/parsers.conf
+        HTTP_Server On
+        HTTP_Listen 0.0.0.0
+        HTTP_Port 2020
+
+  inputs: |
+    [INPUT]
+        Name tail
+        Tag kube.*
+        Path /var/log/containers/ai-guardian-remediation-*_ssd_*.log
+        multiline.parser docker, cri
+        DB /var/log/flb_kube.db
+        Mem_Buf_Limit 20MB
+        Skip_Long_Lines On
+        Refresh_Interval 10
+
+  filters: |
+    [FILTER]
+        Name kubernetes
+        Match kube.*
+        Kube_URL https://kubernetes.default.svc:443
+        # Merge the parsed JSON at the top level (no Merge_Log_Key) so the fields
+        # keep their ECS names: run_id, track_id, log.level, @timestamp ...
+        Merge_Log On
+        Keep_Log Off
+        K8S-Logging.Parser Off
+        K8S-Logging.Exclude Off
+        Labels On
+        Annotations Off
+
+    [FILTER]
+        Name modify
+        Match kube.*
+        Rename log message
+
+
+  outputs: |
+    [OUTPUT]
+        Name es
+        Match kube.*
+        Host elasticsearch.monitoring.opsmx.org
+        Port 443
+        Index aig-test-aiteam-test-ai-guardian-remediation-ssd
+        tls On
+        # Verify the server certificate. If Elasticsearch uses an internal CA, mount
+        # it and set:  tls.ca_file /fluent-bit/tls/ca.crt
+        tls.verify On
+        tls.vhost elasticsearch.monitoring.opsmx.org
+        HTTP_User ${ES_USER}
+        HTTP_Passwd ${ES_PASSWORD}
+        Suppress_Type_Name On
+        Replace_Dots On
+        # Fluent Bit's own ingest time goes to fluent_ts; @timestamp stays the
+        # application's timestamp from the JSON log line.
+        Time_Key fluent_ts
+        Retry_Limit 5

@@ -1,10 +1,13 @@
 import logging
+import time
 from typing import Optional
 
 from sqlalchemy import Column, String
 from sqlalchemy.orm import Session
 
-from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema
+from ai_guardian_remediation.storage.db.db import Base, ensure_table_schema, log_db_call
+
+logger = logging.getLogger(__name__)
 
 
 class Projects(Base):
@@ -22,7 +25,7 @@ class SQLProjects:
         self, project_id: str, project_name: Optional[str] = None
     ) -> Optional[str]:
         if not project_id:
-            logging.error("Project ID is not defined, skipping projects DB op.")
+            logger.error("Project ID is not defined, skipping projects DB op.")
             return None
 
         existing = self.session.query(Projects).get(project_id)
@@ -34,17 +37,19 @@ class SQLProjects:
                     self.session.commit()
                 except Exception as e:
                     self.session.rollback()
-                    logging.error(f"Failed to update project {project_id}: {str(e)}")
+                    logger.error(f"Failed to update project {project_id}: {str(e)}")
             return project_id
 
         project = Projects(project_id=project_id, project_name=project_name)
+        started = time.monotonic()
         try:
             self.session.add(project)
             self.session.commit()
+            log_db_call("create_project", started)
             return project_id
         except Exception as e:
             self.session.rollback()
-            logging.error(f"Failed to save project: {str(e)}")
+            log_db_call("create_project", started, e)
             return None
 
 

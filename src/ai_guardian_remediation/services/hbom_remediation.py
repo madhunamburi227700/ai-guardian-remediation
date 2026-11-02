@@ -1,4 +1,5 @@
 import logging
+import time
 import uuid
 from typing import Any, Optional, List
 
@@ -12,6 +13,8 @@ from ai_guardian_remediation.core.agents.hbom_remediation.factory import get_hbo
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
 from ai_guardian_remediation.audit import client as audit
+
+logger = logging.getLogger(__name__)
 
 
 class HBOMRemediationService:
@@ -111,6 +114,16 @@ class HBOMRemediationService:
         total_tokens = 0
         claude_session_id = session_id
         self.db_manager.bind_session(session_id)
+        started = time.monotonic()
+        logger.info(
+            "HBOM remediation generate started",
+            extra={
+                "agent": "HBOM", "message_type": message_type,
+                "remediation_id": self.remediation_id,
+                "vulnerability_id": self.vulnerability_id,
+                "team_id": self.team_id,
+            },
+        )
 
         try:
             if message_type == "start_generate":
@@ -219,7 +232,13 @@ class HBOMRemediationService:
                         )
 
             if agent_failed:
-                logging.error(f"Agent reported failure: {failure_reason}")
+                logger.error(
+                    f"Agent reported failure: {failure_reason}",
+                    extra={
+                        "agent": "HBOM", "outcome": "failure",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
 
                 # Audit event for remediation failed
                 audit.emit_event(
@@ -256,9 +275,22 @@ class HBOMRemediationService:
                     team_id=self.team_id,
                     details=self._audit_details(),
                 )
+                logger.info(
+                    "HBOM remediation generate finished",
+                    extra={
+                        "agent": "HBOM", "outcome": "success",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
 
         except Exception as e:
-            logging.error(f"Error in streaming: {str(e)}")
+            logger.exception(
+                "HBOM remediation generate failed",
+                extra={
+                    "agent": "HBOM", "outcome": "failure",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
+            )
             yield streamer.emit("error", str(e))
 
             # Audit event for remediation failed

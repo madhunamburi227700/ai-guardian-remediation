@@ -6,6 +6,8 @@ import base64
 import logging
 from typing import Optional
 
+logger = logging.getLogger(__name__)
+
 # A full git commit SHA (shallow fetch-by-SHA generally requires the full 40 chars).
 _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 
@@ -70,19 +72,19 @@ class GitRepoManager:
             return None
 
         except Exception:
-            logging.error("Failed to get default branch (details hidden)")
+            logger.error("Failed to get default branch (details hidden)")
             return None
 
 
     def clone_repo(self) -> bool:
         if os.path.exists(self.clone_path):
-            logging.debug(
+            logger.debug(
                 f"Repository already exists at {self.clone_path}. Cleaning it for a fresh clone operation."
             )
             self.cleanup_repo()
 
         try:
-            logging.info(
+            logger.info(
                 f"Cloning repository from {self.repo_url}, branch {self.branch} to {self.clone_path}..."
             )
 
@@ -99,12 +101,12 @@ class GitRepoManager:
 
             self._git_exec(*cmd)
 
-            logging.info(f"Repository successfully cloned to {self.clone_path}.")
+            logger.info(f"Repository successfully cloned to {self.clone_path}.")
 
             if self.commit:
                 self.on_scanned_commit = self._checkout_commit()
                 if not self.on_scanned_commit:
-                    logging.error(
+                    logger.error(
                         "Commit %s could not be checked out; analysis runs on branch "
                         "%s HEAD and finding line numbers may not match the scan.",
                         self.commit, self.branch,
@@ -113,7 +115,7 @@ class GitRepoManager:
             return True
 
         except Exception:
-            logging.error(f"Failed to clone repository: (details hidden for security)")
+            logger.error(f"Failed to clone repository: (details hidden for security)")
             return False
 
     def _checkout_commit(self) -> bool:
@@ -126,7 +128,7 @@ class GitRepoManager:
         it (GitHub does; some self-hosted GitLab/Bitbucket/Gitea instances do not) and
         generally needs a full 40-char SHA."""
         if not _FULL_SHA.match(self.commit or ""):
-            logging.error(
+            logger.error(
                 "commit %r is not a full 40-char SHA; shallow fetch-by-SHA needs a "
                 "full SHA. Staying on branch %s HEAD.", self.commit, self.branch,
             )
@@ -136,10 +138,10 @@ class GitRepoManager:
                 "-C", self.clone_path, "fetch", "--depth=1", "origin", self.commit
             )
             self._git_exec("-C", self.clone_path, "checkout", self.commit)
-            logging.info(f"Checked out commit {self.commit} in {self.clone_path}.")
+            logger.info(f"Checked out commit {self.commit} in {self.clone_path}.")
             return True
         except Exception:
-            logging.error(
+            logger.error(
                 "Could not checkout commit %s (fetch/checkout failed; the remote may "
                 "not allow shallow fetch-by-SHA). Staying on branch %s HEAD.",
                 self.commit, self.branch,
@@ -149,13 +151,13 @@ class GitRepoManager:
     def cleanup_repo(self):
         if os.path.exists(self.clone_path):
             try:
-                logging.info(f"Cleaning up the repository at {self.clone_path}...")
+                logger.info(f"Cleaning up the repository at {self.clone_path}...")
                 shutil.rmtree(self.clone_path)
-                logging.info("Repository cleaned up successfully.")
+                logger.info("Repository cleaned up successfully.")
             except Exception:
-                logging.error(f"Failed to clean up repository: (details hidden for security)")
+                logger.error(f"Failed to clean up repository: (details hidden for security)")
         else:
-            logging.info("No repository found to clean up.")
+            logger.info("No repository found to clean up.")
 
     def calculate_branch_diff(self, branch_name):
         try:
@@ -168,7 +170,7 @@ class GitRepoManager:
             branch = repo.heads[branch_name]
             return repo.git.diff(branch.commit)
         except Exception:
-            logging.error(f"Failed to calculate diff for branch '{branch_name}': (details hidden for security)")
+            logger.error(f"Failed to calculate diff for branch '{branch_name}': (details hidden for security)")
             return None
 
     def get_current_branch(self):
@@ -176,17 +178,17 @@ class GitRepoManager:
             repo = git.Repo(self.clone_path)
             return repo.active_branch.name
         except TypeError:
-            logging.error("Detached HEAD state: Not currently on any branch.")
+            logger.error("Detached HEAD state: Not currently on any branch.")
             return None
         except Exception:
-            logging.error(f"Failed to get the current branch: (details hidden for security)")
+            logger.error(f"Failed to get the current branch: (details hidden for security)")
             return None
 
     # TODO: The pushing business should be moved to the other class that handles PR creation
     def commit_to_branch(self, branch: str, commit_message: str):
         if not os.path.exists(self.clone_path):
             msg = "Cloned repository directory does not exist (may have been deleted)"
-            logging.error(msg)
+            logger.error(msg)
             raise FileNotFoundError(msg)
 
         repo = git.Repo(self.clone_path)
@@ -205,7 +207,7 @@ class GitRepoManager:
 
         except Exception:
             msg = f"Failed to push changes to branch '{branch}': (details hidden for security)"
-            logging.error(msg)
+            logger.error(msg)
             raise RuntimeError(msg)
 
 
@@ -213,16 +215,16 @@ class GitRepoManager:
     def cleanup_all_repos(folder_path):
         if os.path.exists(folder_path):
             try:
-                logging.info(
+                logger.info(
                     f"Cleaning up all repositories in the folder: {folder_path}..."
                 )
                 for item in os.listdir(folder_path):
                     item_path = os.path.join(folder_path, item)
                     if os.path.isdir(item_path):
                         shutil.rmtree(item_path)
-                        logging.info(f"Cleaned up repository: {item_path}")
-                logging.info("All repositories cleaned up successfully.")
+                        logger.info(f"Cleaned up repository: {item_path}")
+                logger.info("All repositories cleaned up successfully.")
             except Exception:
-                logging.error(f"Failed to clean up repositories in the folder: (details hidden for security)")
+                logger.error(f"Failed to clean up repositories in the folder: (details hidden for security)")
         else:
-            logging.error(f"Folder {folder_path} does not exist.")
+            logger.error(f"Folder {folder_path} does not exist.")

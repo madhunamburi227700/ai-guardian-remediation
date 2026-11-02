@@ -6,7 +6,14 @@ from azure.devops.connection import Connection
 from azure.devops.v7_1.git.models import GitPullRequest
 from msrest.authentication import BasicAuthentication
 
-from ai_guardian_remediation.common.scm_providers.base import SCMProvider
+import time
+
+from ai_guardian_remediation.common.scm_providers.base import (
+    SCMProvider,
+    http_status_from_exception,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class AzureDevOpsProvider(SCMProvider):
@@ -45,6 +52,7 @@ class AzureDevOpsProvider(SCMProvider):
 
     def create_pull_request(self, target_branch: str, source_branch: str, title: str, body: str) -> str:
         try:
+            started = time.monotonic()
             git_client = self._get_git_client()
 
             pr = GitPullRequest(
@@ -64,10 +72,29 @@ class AzureDevOpsProvider(SCMProvider):
                 f"https://dev.azure.com/{self.organization}/{self.project}"
                 f"/_git/{self.repository}/pullrequest/{created_pr.pull_request_id}"
             )
-            logging.info("Azure DevOps pull request created")
+            logger.info(
+                "Azure DevOps pull request created",
+                extra={
+                    "provider": "azure",
+                    "outcome": "success",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "pr_url": pr_url,
+                },
+            )
             return pr_url
 
         except Exception as e:
+            status = http_status_from_exception(e)
+            logger.error(
+                "Azure DevOps pull request failed%s",
+                f" (HTTP {status})" if status else "",
+                extra={
+                    "provider": "azure",
+                    "outcome": "failure",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "status": status,
+                    "error_type": type(e).__name__,
+                },
+            )
             msg = "Could not create Azure DevOps pull request: (details hidden for security)"
-            logging.error(msg)
             raise Exception(msg)

@@ -22,14 +22,16 @@ from ai_guardian_remediation.common.claude_sdk import wait_for_cli_exit
 from langsmith.integrations.claude_agent_sdk import configure_claude_agent_sdk
 from langfuse import get_client
 
+logger = logging.getLogger(__name__)
+
  
 langfuse = get_client()
  
 # Verify connection
 if langfuse.auth_check():
-    print("Langfuse client is authenticated and ready!")
+    logger.info("Langfuse client is authenticated and ready!")
 else:
-    print("Authentication failed. Please check your credentials and host.")
+    logger.error("Authentication failed. Please check your credentials and host.")
 
 
 configure_claude_agent_sdk()
@@ -67,6 +69,7 @@ class ClaudeCode(BIRRemediationAgent):
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
+            logger.debug("Sending prompt to agent: %s", message, extra={"event": "agent_prompt", "agent": "BIR"})
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
@@ -77,7 +80,7 @@ class ClaudeCode(BIRRemediationAgent):
         yield {"type": "content", "content": "Analyzing the request"}
         
         async for message in client.receive_response():
-            logging.info(f"Received message: {message}\n")
+            logger.debug("Received message: %s", message, extra={"event": "agent_message"})
             message_count += 1
 
             if isinstance(message, AssistantMessage):
@@ -114,8 +117,19 @@ class ClaudeCode(BIRRemediationAgent):
                     "is_error": message.is_error,
                     "total_tokens": total_tokens,
                 }
+                logger.info(
+                    "agent_result",
+                    extra={
+                        "outcome": "failure" if message.is_error else "success",
+                        "duration_ms": message.duration_ms,
+                        "num_turns": message.num_turns,
+                        "total_tokens": total_tokens,
+                        "cost_usd": message.total_cost_usd,
+                        "claude_session_id": message.session_id,
+                    },
+                )
                 yield data
 
-        logging.info(
-            f"Stream completed successfully - Processed {message_count} messages"
+        logger.info(
+            "agent_stream_completed", extra={"num_messages": message_count}
         )

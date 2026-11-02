@@ -10,6 +10,7 @@ from ai_guardian_remediation.config import settings
 from ai_guardian_remediation.core.agents.bir_remediation.factory import get_bir_agent
 
 import logging
+import time
 import uuid
 
 from ai_guardian_remediation.storage.db.db import Session
@@ -105,6 +106,16 @@ class BIRRemediationService:
         total_tokens = 0
         claude_session_id = session_id
         self.db_manager.bind_session(session_id)
+        started = time.monotonic()
+        logger.info(
+            "BIR remediation generate started",
+            extra={
+                "agent": "BIR", "message_type": message_type,
+                "remediation_id": self.remediation_id,
+                "vulnerability_id": self.vulnerability_id,
+                "team_id": self.team_id,
+            },
+        )
 
         try:
             if message_type == "start_generate":
@@ -215,7 +226,13 @@ class BIRRemediationService:
             if agent_failed:
                 # Audit only — no UI emit, no raise. Skip diff/save-as-generated
                 # since the agent didn't actually finish successfully.
-                logging.error(f"Agent reported failure: {failure_reason}")
+                logger.error(
+                    f"Agent reported failure: {failure_reason}",
+                    extra={
+                        "agent": "BIR", "outcome": "failure",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
 
                 # Audit event for Remediation Failed
                 audit.emit_event(
@@ -234,9 +251,22 @@ class BIRRemediationService:
                 )
             else:
                 succeeded = True
+                logger.info(
+                    "BIR remediation generate finished",
+                    extra={
+                        "agent": "BIR", "outcome": "success",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
 
         except Exception as e:
-            logging.error(f"Error in streaming: {str(e)}")
+            logger.exception(
+                "BIR remediation generate failed",
+                extra={
+                    "agent": "BIR", "outcome": "failure",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
+            )
             yield streamer.emit("error", str(e))
 
             # Audit event for Remediation Failed
@@ -256,7 +286,7 @@ class BIRRemediationService:
             )
 
         finally:
-            logging.info("Sending completion marker")
+            logger.info("Sending completion marker")
             yield streamer.emit("done")
 
             # Audit event for Remediation Completed

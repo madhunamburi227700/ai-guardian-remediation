@@ -10,6 +10,7 @@ Triggered async; progress is polled via the status endpoint.
 from __future__ import annotations
 
 import asyncio
+import time
 import copy
 import io
 import json
@@ -205,6 +206,14 @@ class FalsePositiveService:
             repo_url=self.repository_url, clone_path=self.clone_path,
             branch=self.branch, token=self.token, commit=self.commit,
         )
+        started = time.monotonic()
+        logger.info(
+            "FP analysis started",
+            extra={
+                "agent": "FP", "scan_type": self.scan_type, "tool": self.tool,
+                "repository": self.repository_url, "branch": self.branch,
+            },
+        )
         try:
             sql_analysis.update_status(
                 self.track_id, RunStatus.IN_PROGRESS,
@@ -212,7 +221,19 @@ class FalsePositiveService:
             )
 
             # 1. source code (both SAST and SCA need the repo for reachability)
-            if not git_manager.clone_repo():
+            clone_started = time.monotonic()
+            is_cloned = git_manager.clone_repo()
+            logger.log(
+                logging.INFO if is_cloned else logging.WARNING,
+                "Repository clone %s",
+                "succeeded" if is_cloned else "failed",
+                extra={
+                    "provider": "git",
+                    "outcome": "success" if is_cloned else "failure",
+                    "duration_ms": int((time.monotonic() - clone_started) * 1000),
+                },
+            )
+            if not is_cloned:
                 raise RuntimeError(f"Failed to clone {self.repository_url}")
 
             # 2. dispatch by scan type
@@ -228,9 +249,20 @@ class FalsePositiveService:
             logger.info(
                 "FP analysis (%s) completed for track %s (%d findings)",
                 self.scan_type, self.track_id, total,
+                extra={
+                    "agent": "FP", "outcome": "success", "findings": total,
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
             )
         except Exception as exc:
-            logger.error("FP analysis failed for track %s: %s", self.track_id, exc, exc_info=True)
+            logger.error(
+                "FP analysis failed for track %s: %s", self.track_id, exc,
+                exc_info=True,
+                extra={
+                    "agent": "FP", "outcome": "failure",
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                },
+            )
             sql_analysis.update_status(
                 self.track_id, RunStatus.FAILED,
                 error_message=_safe_error_message(exc),

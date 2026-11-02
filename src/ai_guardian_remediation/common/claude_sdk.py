@@ -4,6 +4,8 @@ import anyio
 from claude_agent_sdk import ClaudeSDKClient
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
+logger = logging.getLogger(__name__)
+
 CLI_EXIT_TIMEOUT_SECONDS = 5
 
 
@@ -37,10 +39,12 @@ async def wait_for_cli_exit(
         with anyio.move_on_after(timeout) as scope:
             await process.wait()
         if scope.cancelled_caught:
-            logging.warning(
+            logger.warning(
                 "Claude Code CLI did not exit within %ss after stdin EOF; "
                 "the session transcript may be incomplete",
                 timeout,
             )
     except Exception as e:
-        logging.warning(f"Waiting for Claude Code CLI to exit failed: {e}")
+        logger.warning(
+            "Waiting for Claude Code CLI to exit failed: %s", e, exc_info=True
+        )

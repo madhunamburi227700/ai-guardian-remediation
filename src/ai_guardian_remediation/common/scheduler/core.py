@@ -1,3 +1,4 @@
+import contextvars
 import time
 import logging
 import threading
@@ -5,6 +6,9 @@ from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
 from ai_guardian_remediation.common.scheduler.task_cleanup import cleanup_dirs
+from ai_guardian_remediation.telemetry.run_context import new_run_id, run_context
+
+logger = logging.getLogger(__name__)
 
 
 class Task:
@@ -19,12 +23,34 @@ class Task:
         return datetime.now() >= self.next_run
 
     def run(self):
-        logging.info(f"Running task: {self.name} at {datetime.now()}")
-        try:
-            future = self._executor.submit(self.func)
-            future.result()
-        except Exception as e:
-            logging.error(f"Error running task {self.name}: {e}")
+        # Every job execution gets its own run ID so one search returns its
+        # whole history. ThreadPoolExecutor.submit does not copy the context,
+        # so run the job inside a copy of it explicitly.
+        with run_context(f"job-{self.name.lower().replace(' ', '-')}-{new_run_id()[:12]}"):
+            started = time.monotonic()
+            logger.info("Scheduled job started", extra={"job": self.name})
+            try:
+                ctx = contextvars.copy_context()
+                future = self._executor.submit(ctx.run, self.func)
+                future.result()
+                logger.info(
+                    "Scheduled job finished",
+                    extra={
+                        "job": self.name,
+                        "outcome": "success",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
+            except Exception as e:
+                logger.error(
+                    "Scheduled job failed",
+                    extra={
+                        "job": self.name,
+                        "outcome": "failure",
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                    exc_info=True,
+                )
         self.next_run = datetime.now() + timedelta(seconds=self.interval)
 
 
@@ -51,7 +77,7 @@ class Scheduler:
         self.running = True
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
-        logging.info("Scheduler started.")
+        logger.info("Scheduler started.")
         return self
 
     def stop(self):
@@ -61,7 +87,7 @@ class Scheduler:
         self.running = False
         self._thread.join()
         self._thread = None
-        logging.info("Scheduler stopped.")
+        logger.info("Scheduler stopped.")
 
 
 def schedule_tasks():

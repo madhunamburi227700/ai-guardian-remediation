@@ -113,7 +113,8 @@ Settings are loaded from environment / `.env` via `src/ai_guardian_remediation/c
 | `SEND_EMAIL_NOTIFICATIONS` | `false` | Email on PR approval |
 | `SMTP_SERVER` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | — | SMTP when email enabled |
 | `TRACE_TO_LANGFUSE` | `false` | Langfuse tracing for agents |
-| `TELEMETRY_ENABLED` | `false` | OTEL metrics + JSON logging |
+| `TELEMETRY_ENABLED` | `false` | OTEL metrics only (JSON logging is always on) |
+| `LOG_LEVEL` | `INFO` | Root log level (`DEBUG` also logs the agent prompt and every agent message, each cut to 4000 characters. These can contain customer source code and tool output, so do not enable `DEBUG` against a shared Elasticsearch index) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4317` | OTLP gRPC endpoint |
 | `OTEL_METRIC_EXPORT_INTERVAL` | `15000` | Metric export interval (ms) |
 | `FP_ALLOWED_GIT_HOSTS` | empty | Comma-separated allowlist for FP clone URLs |
@@ -183,3 +184,4 @@ CI builds and pushes an image on version tags `vX.Y.Z*` to `quay.io/opsmxpublic/
 ## License / authors
 
 See `pyproject.toml` for package metadata. Maintained as part of the OpsMx / AI Guardian platform.
+

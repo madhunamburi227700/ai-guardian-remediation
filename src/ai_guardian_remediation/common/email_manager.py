@@ -9,6 +9,8 @@ from email.mime.multipart import MIMEMultipart
 from ai_guardian_remediation.config import settings
 from dotenv import load_dotenv
 
+logger = logging.getLogger(__name__)
+
 
 class EmailManager:
     def __init__(self, recipient_email: Union[str, List[str]], remediation_type: str):
@@ -32,32 +34,32 @@ class EmailManager:
             var for var in ["SMTP_USERNAME", "SMTP_PASSWORD"] if not os.getenv(var)
         ]
         if missing:
-            logging.warning(
+            logger.warning(
                 f"Missing required environment variables: {', '.join(missing)}"
             )
         if not self.is_valid_email(self.sender_email):
-            logging.warning(f"Invalid sender email format: {self.sender_email}")
+            logger.warning(f"Invalid sender email format: {self.sender_email}")
 
         # Validate recipients
         for r in self.recipient_email or []:
             if not self.is_valid_email(r):
-                logging.warning(f"Invalid recipient email format: {r}")
+                logger.warning(f"Invalid recipient email format: {r}")
 
     def send_email(
         self, recipient_email: Union[str, List[str]], subject: str, body: str
     ):
         # Create message
         if not settings.SEND_EMAIL_NOTIFICATIONS:
-            logging.info("Email notifications are disabled. Skipping email send.")
+            logger.info("Email notifications are disabled. Skipping email send.")
             return False
 
         if not recipient_email:
-            logging.error("Recipient email is not provided. Cannot send email.")
+            logger.error("Recipient email is not provided. Cannot send email.")
             return False
 
         recipients = self._normalize_recipients(recipient_email)
         if not recipients:
-            logging.error(
+            logger.error(
                 "No valid recipient emails after normalization. Cannot send email."
             )
             return False
@@ -80,7 +82,7 @@ class EmailManager:
                         server.ehlo()
                     except Exception:
                         # If starttls fails, continue to attempt login which may also fail
-                        logging.debug(
+                        logger.debug(
                             "starttls failed or not supported by server; continuing without it"
                         )
 
@@ -91,15 +93,15 @@ class EmailManager:
                 # smtplib.sendmail accepts a list of recipient addresses
                 server.sendmail(self.sender_email, recipients, msg.as_string())
 
-            logging.info(f"Email successfully sent to {recipient_email}")
+            logger.info(f"Email successfully sent to {recipient_email}")
             return True
 
         except smtplib.SMTPAuthenticationError:
-            logging.error("SMTP authentication failed. Check credentials.")
+            logger.error("SMTP authentication failed. Check credentials.")
         except smtplib.SMTPConnectError:
-            logging.error("Failed to connect to SMTP server.")
+            logger.error("Failed to connect to SMTP server.")
         except Exception as e:
-            logging.error(f"Unexpected error while sending email: {e}")
+            logger.error(f"Unexpected error while sending email: {e}")
 
         return False
 
@@ -130,7 +132,7 @@ class EmailManager:
                     try:
                         server.close()
                     except Exception:
-                        pass
+                        logger.debug("SMTP connection cleanup failed", exc_info=True)
 
     def _normalize_recipients(
         self, recipient: Union[str, List[str], None]

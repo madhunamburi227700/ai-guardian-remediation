@@ -3,6 +3,8 @@ import logging
 import shutil
 from datetime import datetime, timedelta
 
+logger = logging.getLogger(__name__)
+
 CLONE_TMP_DIRECTORY = "clone-tmp"
 
 
@@ -11,12 +13,13 @@ def cleanup_dirs():
     cutoff = now - timedelta(days=3)
 
     if not os.path.exists(CLONE_TMP_DIRECTORY):
-        logging.info(
+        logger.info(
             f"Directory {CLONE_TMP_DIRECTORY} does not exist. No cleanup needed."
         )
         return
 
-    logging.info(f"Checking for repos older than {cutoff}")
+    logger.info(f"Checking for repos older than {cutoff}")
+    deleted = 0
 
     for top_level in os.listdir(CLONE_TMP_DIRECTORY):
         top_level_path = os.path.join(CLONE_TMP_DIRECTORY, top_level)
@@ -31,7 +34,17 @@ def cleanup_dirs():
             if os.path.isdir(sub_path):
                 mod_time = datetime.fromtimestamp(os.path.getmtime(sub_path))
                 if mod_time < cutoff:
-                    logging.info(
+                    logger.info(
                         f"Deleting subdirectory: {sub_path} last modified at {mod_time}"
                     )
-                    shutil.rmtree(sub_path)
+                    try:
+                        shutil.rmtree(sub_path)
+                        deleted += 1
+                    except OSError:
+                        # One undeletable dir must not abort the whole cleanup
+                        logger.warning(
+                            "Could not delete stale clone directory",
+                            extra={"path": sub_path},
+                            exc_info=True,
+                        )
+    logger.info("Clone cleanup finished", extra={"deleted_dirs": deleted})

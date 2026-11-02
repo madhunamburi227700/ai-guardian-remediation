@@ -16,6 +16,8 @@ from sqlalchemy.sql import func
 
 from ai_guardian_remediation.storage.db.db import Base
 
+logger = logging.getLogger(__name__)
+
 
 class FPAnalysis(Base):
     __tablename__ = "fp_analysis"
@@ -80,7 +82,7 @@ class SQLFPAnalysis:
             return track_id
         except Exception as exc:
             self.session.rollback()
-            logging.error("Failed to create fp_analysis %s: %s", track_id, exc)
+            logger.error("Failed to create fp_analysis %s: %s", track_id, exc)
             return None
 
     def update_status(
@@ -100,7 +102,7 @@ class SQLFPAnalysis:
             return row
         except Exception as exc:
             self.session.rollback()
-            logging.error("Failed to update fp_analysis %s: %s", track_id, exc)
+            logger.error("Failed to update fp_analysis %s: %s", track_id, exc)
             return None
 
     def get(self, track_id: str) -> Optional[dict[str, Any]]:
@@ -126,7 +128,7 @@ class SQLFPAnalysis:
                 "updated_at": r.updated_at,
             }
         except Exception as exc:
-            logging.error("Failed to fetch fp_analysis %s: %s", track_id, exc)
+            logger.error("Failed to fetch fp_analysis %s: %s", track_id, exc)
             return None
 
 
@@ -142,4 +144,4 @@ def ensure_fp_analysis_schema(engine) -> None:
                 "ON fp_analysis (findings_file_path, commit_sha)"
             ))
     except Exception as exc:
-        logging.error("Failed to ensure fp_analysis schema: %s", exc)
+        logger.error("Failed to ensure fp_analysis schema: %s", exc)

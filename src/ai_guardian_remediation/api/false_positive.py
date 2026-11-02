@@ -4,6 +4,7 @@ POST /trigger        -> start an async FP analysis run, returns 202 + trackID.
 GET  /status?trackID -> poll a run's status/progress.
 """
 import asyncio
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
 import ipaddress
 import logging
 import os
@@ -102,6 +103,7 @@ class TriggerRequest(BaseModel):
 
 @router.post("/trigger", status_code=201)
 async def trigger(payload: TriggerRequest):
+    bind_track_id(payload.trackID)
     logger.info(
         "FP trigger: trackID=%s repo=%s branch=%s file=%s",
         payload.trackID, payload.repositoryUrl, payload.branch, payload.filePath,
@@ -122,7 +124,7 @@ async def trigger(payload: TriggerRequest):
     try:
         result = service.create_run()
     except Exception as exc:
-        logger.error("Failed to create FP run %s: %s", payload.trackID, exc)
+        logger.error("Failed to create FP run %s: %s", payload.trackID, exc, exc_info=True)
         raise HTTPException(status_code=500, detail=str(exc))
     if result is CreateResult.ALREADY_EXISTS:
         raise HTTPException(status_code=409, detail=f"trackID {payload.trackID} already exists")

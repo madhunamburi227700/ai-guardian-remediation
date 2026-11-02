@@ -1,11 +1,34 @@
 import logging
+import time
 
 from sqlalchemy import Enum as SAEnum, create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from sqlalchemy.schema import CreateColumn
 from ai_guardian_remediation.config import settings
 
+logger = logging.getLogger(__name__)
+
 Base = declarative_base()
+
+
+def log_db_call(operation: str, started: float, error: Exception | None = None) -> None:
+    """Log the outcome and duration of one database write.
+
+    ``started`` is a ``time.monotonic()`` value taken before the call.
+    """
+    fields = {
+        "provider": "db",
+        "operation": operation,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+    }
+    if error is None:
+        logger.info("DB %s succeeded", operation, extra={**fields, "outcome": "success"})
+    else:
+        logger.error(
+            "DB %s failed: %s", operation, error,
+            extra={**fields, "outcome": "failure", "error_type": type(error).__name__},
+            exc_info=error,
+        )
 
 Session = None
 
@@ -30,13 +53,13 @@ def ensure_table_schema(engine, table) -> None:
     try:
         table.create(bind=engine, checkfirst=True)
     except Exception as exc:
-        logging.error("Failed to create table %s: %s", table.name, exc)
+        logger.error("Failed to create table %s: %s", table.name, exc)
         return
 
     try:
         existing = {col["name"] for col in inspect(engine).get_columns(table.name)}
     except Exception as exc:
-        logging.error("Failed to inspect table %s: %s", table.name, exc)
+        logger.error("Failed to inspect table %s: %s", table.name, exc)
         return
 
     missing = [col for col in table.columns if col.name not in existing]
@@ -48,16 +71,19 @@ def ensure_table_schema(engine, table) -> None:
                 try:
                     create_type(bind=engine, checkfirst=True)
                 except Exception:
-                    pass
+                    logger.warning(
+                        "Could not create backing DB type for column %s.%s",
+                        table.name, column.name, exc_info=True,
+                    )
 
             column_ddl = CreateColumn(column).compile(dialect=engine.dialect)
             with engine.begin() as conn:
                 conn.execute(
                     text(f"ALTER TABLE {table.name} ADD COLUMN {column_ddl}")
                 )
-            logging.info("Added missing column %s.%s", table.name, column.name)
+            logger.info("Added missing column %s.%s", table.name, column.name)
         except Exception as exc:
-            logging.error(
+            logger.error(
                 "Failed to add column %s.%s: %s", table.name, column.name, exc
             )
 
@@ -69,7 +95,7 @@ def ensure_table_schema(engine, table) -> None:
             idx["name"] for idx in inspect(engine).get_indexes(table.name)
         }
     except Exception as exc:
-        logging.error("Failed to inspect indexes for table %s: %s", table.name, exc)
+        logger.error("Failed to inspect indexes for table %s: %s", table.name, exc)
         existing_indexes = None
 
     if existing_indexes is not None:
@@ -78,9 +104,9 @@ def ensure_table_schema(engine, table) -> None:
                 continue
             try:
                 index.create(bind=engine, checkfirst=True)
-                logging.info("Added missing index %s on %s", index.name, table.name)
+                logger.info("Added missing index %s on %s", index.name, table.name)
             except Exception as exc:
-                logging.error(
+                logger.error(
                     "Failed to add index %s on %s: %s", index.name, table.name, exc
                 )
 
@@ -102,7 +128,7 @@ def ensure_table_schema(engine, table) -> None:
                         )
                     )
             except Exception as exc:
-                logging.error(
+                logger.error(
                     "Failed to add enum value %s.%s: %s",
                     column.type.name,
                     value,

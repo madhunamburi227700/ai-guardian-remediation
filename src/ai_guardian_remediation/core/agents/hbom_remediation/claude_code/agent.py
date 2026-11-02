@@ -31,10 +31,10 @@ langfuse = get_client()
 # Verify connection
 if settings.TRACE_TO_LANGFUSE:
     if langfuse.auth_check():
-        logging.info("Langfuse client is authenticated and ready!")
+        logger.info("Langfuse client is authenticated and ready!")
         configure_claude_agent_sdk()
     else:
-        logging.error("Authentication failed. Please check your credentials and host.")
+        logger.error("Authentication failed. Please check your credentials and host.")
 
 
 class ClaudeCodeHBOMAgent(HBOMRemediationAgent):
@@ -184,14 +184,18 @@ class ClaudeCodeHBOMAgent(HBOMRemediationAgent):
                 model=settings.CLAUDE_CODE_MODEL,
             )
         ) as client:
+            logger.debug("Sending prompt to agent: %s", message, extra={"event": "agent_prompt", "agent": "HBOM"})
             await client.query(message)
             async for data in self._receive_response(client=client):
                 yield data
             await wait_for_cli_exit(client)
 
     async def _receive_response(self, client: ClaudeSDKClient):
+        message_count = 0
+
         async for message in client.receive_response():
-            logger.info("Received message: %s", message)
+            logger.debug("Received message: %s", message, extra={"event": "agent_message"})
+            message_count += 1
 
             if isinstance(message, AssistantMessage):
                 for block in message.content:
@@ -219,7 +223,7 @@ class ClaudeCodeHBOMAgent(HBOMRemediationAgent):
                     + usage.get("cache_creation_input_tokens", 0)
                     + usage.get("cache_read_input_tokens", 0)
                 )
-                yield {
+                result = {
                     "type": "result",
                     "cost_usd": message.total_cost_usd,
                     "duration_ms": message.duration_ms,
@@ -228,3 +232,17 @@ class ClaudeCodeHBOMAgent(HBOMRemediationAgent):
                     "is_error": message.is_error,
                     "total_tokens": total_tokens,
                 }
+                logger.info(
+                    "agent_result",
+                    extra={
+                        "outcome": "failure" if message.is_error else "success",
+                        "duration_ms": result["duration_ms"],
+                        "num_turns": result["num_turns"],
+                        "total_tokens": result["total_tokens"],
+                        "cost_usd": result["cost_usd"],
+                        "claude_session_id": result["session_id"],
+                    },
+                )
+                yield result
+
+        logger.info("agent_stream_completed", extra={"num_messages": message_count})

@@ -11,6 +11,10 @@ from ai_guardian_remediation.services.hbom_remediation import (
 )
 from pydantic import BaseModel, field_validator, model_validator
 
+from ai_guardian_remediation.telemetry.run_context import bind_track_id
+
+logger = logging.getLogger(__name__)
+
 
 class ModeFix(str, Enum):
     generate = "generate"
@@ -174,7 +178,7 @@ class HBOMFixRequest(BaseModel):
                 or ""
             )
             if not device_id:
-                logging.warning(
+                logger.warning(
                     "HBOM: no serial_number or ipAddress for model %r; the derived "
                     "vulnerability_id may collide across distinct devices of this model.",
                     self.asset_name,
@@ -204,7 +208,8 @@ router = APIRouter(prefix="/hbom-remediation", tags=["hbom-remediation"])
 async def fix_hbom_remediation(
     input: HBOMFixRequest, mode: Annotated[ModeFix, Query()]
 ):
-    logging.info(
+    bind_track_id(input.vulnerability_id)
+    logger.info(
         "Received request to remediate HBOM asset %s (%s %s) with %d firmware CVE(s)",
         input.asset_name,
         input.component,
@@ -255,4 +260,5 @@ async def fix_hbom_remediation(
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Request failed")
         raise HTTPException(status_code=500, detail=str(e))
