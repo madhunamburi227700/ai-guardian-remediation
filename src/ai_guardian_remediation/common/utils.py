@@ -1,4 +1,4 @@
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 import re
 import hashlib
 import random
@@ -64,6 +64,19 @@ def detect_provider(remote_url):
         return "unknown"
 
 
+def build_azure_repo_url(organization: str, project: str, repository: str) -> str:
+    """
+    Build the Azure DevOps repo URL: https://dev.azure.com/{org}/{project}/_git/{repo}.
+
+    Expects plain, *decoded* names (e.g. "My Org"). Each segment is
+    percent-encoded here, so passing an already-encoded value ("My%20Org")
+    would double-encode it. Names may contain spaces and other special characters;
+    unencoded they make git reject the URL ("repository could not be cloned").
+    """
+    org, proj, repo = (quote(v.strip(), safe="") for v in (organization, project, repository))
+    return f"https://dev.azure.com/{org}/{proj}/_git/{repo}"
+
+
 def generate_repo_url(platform: str, organization: str, repository: str, project: str = None) -> str:
     platform = platform.lower()
     if platform == "github":
@@ -73,7 +86,7 @@ def generate_repo_url(platform: str, organization: str, repository: str, project
     elif platform == "azure":
         if not project:
             raise ValueError("Azure DevOps requires a 'project' in addition to organization/repository")
-        return f"https://dev.azure.com/{organization}/{project}/_git/{repository}"
+        return build_azure_repo_url(organization, project, repository)
     else:
         raise ValueError(f"Unsupported platform: {platform}")
 

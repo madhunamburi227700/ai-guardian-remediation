@@ -1,5 +1,5 @@
 import logging
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, quote
 import requests
 
 from azure.devops.connection import Connection
@@ -8,6 +8,7 @@ from msrest.authentication import BasicAuthentication
 
 import time
 
+from ai_guardian_remediation.common.utils import build_azure_repo_url
 from ai_guardian_remediation.common.scm_providers.base import (
     SCMProvider,
     http_status_from_exception,
@@ -43,8 +44,11 @@ class AzureDevOpsProvider(SCMProvider):
 
         return parts[0], parts[1], parts[3]
 
+    def _org_url(self) -> str:
+        return f"https://dev.azure.com/{quote(self.organization, safe='')}"
+
     def _get_git_client(self):
-        organization_url = f"https://dev.azure.com/{self.organization}"
+        organization_url = self._org_url()
         # Azure DevOps PAT auth: username can be empty/anything, PAT is the password.
         credentials = BasicAuthentication("", self.token)
         connection = Connection(base_url=organization_url, creds=credentials)
@@ -69,8 +73,8 @@ class AzureDevOpsProvider(SCMProvider):
             )
 
             pr_url = (
-                f"https://dev.azure.com/{self.organization}/{self.project}"
-                f"/_git/{self.repository}/pullrequest/{created_pr.pull_request_id}"
+                build_azure_repo_url(self.organization, self.project, self.repository)
+                + f"/pullrequest/{created_pr.pull_request_id}"
             )
             logger.info(
                 "Azure DevOps pull request created",

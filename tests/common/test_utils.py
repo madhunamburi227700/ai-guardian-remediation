@@ -155,6 +155,11 @@ class TestGenerateRepoUrl:
         url = generate_repo_url("azure", "myorg", "myrepo", project="myproj")
         assert url == "https://dev.azure.com/myorg/myproj/_git/myrepo"
 
+    def test_azure_url_encodes_spaces(self):
+        url = generate_repo_url("azure", "my org", "docker-swarm", project="az scan")
+        assert url == "https://dev.azure.com/my%20org/az%20scan/_git/docker-swarm"
+        assert " " not in url
+
     def test_azure_requires_project(self):
         with pytest.raises(ValueError, match="project"):
             generate_repo_url("azure", "org", "repo")
@@ -284,6 +289,10 @@ class TestResolveRepoUrl:
         # `organization` is really the Azure project; azure_organization is the org
         url = resolve_repo_url("azure", "myproj", "myrepo", azure_organization="myorg")
         assert url == "https://dev.azure.com/myorg/myproj/_git/myrepo"
+
+    def test_azure_org_with_space_is_encoded(self):
+        url = resolve_repo_url("azure", "az-scan", "docker-swarm", azure_organization="my org")
+        assert url == "https://dev.azure.com/my%20org/az-scan/_git/docker-swarm"
 
     def test_azure_requires_azure_organization(self):
         with pytest.raises(ValueError, match="azure_organization"):
