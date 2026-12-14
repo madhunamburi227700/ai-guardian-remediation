@@ -118,3 +118,40 @@ _SECRET_KEY_NAMES = frozenset(k.lower() for k in _secret_keys)
 _SECRET_KEY_SUFFIX_RE = re.compile(
     r"(token|secret|password|passwd|api[_-]?key|authorization|credentials?|private[_-]?key)$"
 )
+
+
+# ── Dockerfile / image history text ────────────────────────────────────────────
+# History lines and image environment variables hold secrets in shell forms that the log
+# scrubber above does not know: NAME=value and --password value. They are handled here, kept
+# apart from scrub_secrets so ordinary log text such as "total_tokens=5" is not changed.
+# The parts around the keyword are bounded (a name is never this long): an unbounded prefix makes the match
+# quadratic on a long string of name characters, and the text comes from the scanned image.
+_SHELL_SECRET_NAME = (
+    r"[A-Za-z0-9_.\-]{0,256}(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key"
+    r"|private[_-]?key|credential|auth)[A-Za-z0-9_.\-]{0,256}"
+)
+# The longest image text that is scrubbed; more is cut.
+MAX_IMAGE_TEXT_LENGTH = 20_000
+_SHELL_SECRET_PATTERNS = [
+    # NAME=value, NAME="value", --name value, --name=value
+    (re.compile(rf"(?i)(\b{_SHELL_SECRET_NAME}\s*=\s*)(\"[^\"]*\"|'[^']*'|\S+)"), r"\1***"),
+    (re.compile(rf"(?i)(--{_SHELL_SECRET_NAME}\s+)(\"[^\"]*\"|'[^']*'|\S+)"), r"\1***"),
+]
+
+
+def scrub_image_text(text: str) -> str:
+    """Hide secrets in an image history line, entrypoint, cmd or label: everything scrub_secrets
+    hides, plus the shell forms above."""
+    text = scrub_secrets((text or "")[:MAX_IMAGE_TEXT_LENGTH])
+    for pattern, replacement in _SHELL_SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def scrub_image_env(env) -> list:
+    """Hide the value of every secret variable of an image environment (a list of NAME=value)."""
+    scrubbed = []
+    for item in env or []:
+        name, sep, _ = str(item).partition("=")
+        scrubbed.append(f"{name}=***" if sep and is_secret_key(name) else scrub_image_text(str(item)))
+    return scrubbed

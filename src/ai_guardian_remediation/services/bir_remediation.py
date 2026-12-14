@@ -7,12 +7,16 @@ from ai_guardian_remediation.common.db_manager import (
 from ai_guardian_remediation.common.event_streamer import EventStreamer
 from ai_guardian_remediation.config import settings
 
-from ai_guardian_remediation.core.agents.bir_remediation.factory import get_bir_agent
+from ai_guardian_remediation.core.agents.bir_remediation.factory import (
+    get_bir_agent,
+    get_bir_without_dockerfile_agent,
+)
 
 import logging
 import time
 import uuid
 
+from ai_guardian_remediation.common.image_registry.image_history import ImageReadError
 from ai_guardian_remediation.storage.db.db import Session
 from ai_guardian_remediation.storage.db.remediation import Status
 from ai_guardian_remediation.audit import client as audit
@@ -23,14 +27,14 @@ logger = logging.getLogger(__name__)
 class BIRRemediationService:
     def __init__(
         self,
-        dockerfile: str,
         component: str,
         version: str,
         purl: str,
-        category: str,
-        in_dockerfile: bool,
         vulnerabilities: List[dict],
         vulnerability_id: str,
+        dockerfile: str = "",
+        category: str = "",
+        in_dockerfile: bool = False,
         docker_instruction: Optional[str] = None,
         line_number: Optional[int] = None,
         remediation_id: str = None,
@@ -94,6 +98,15 @@ class BIRRemediationService:
             "agent": settings.REMEDIATION_AGENT,
             "agent_category": "BIR_agent",
         }
+
+    def _solutionize(self, session_id, message_type, user_message):
+        return self.agent.solutionize(
+            session_id,
+            self.dockerfile,
+            self.vulnerability,
+            message_type,
+            user_message,
+        )
 
     async def generate_fix(
         self, session_id: str = None, message_type: str = None, user_message=None
@@ -181,13 +194,7 @@ class BIRRemediationService:
                 streamer.emit("user", user_message)
 
             async for data, event in streamer.stream(
-                self.agent.solutionize(
-                    session_id,
-                    self.dockerfile,
-                    self.vulnerability,
-                    message_type,
-                    user_message,
-                )
+                self._solutionize(session_id, message_type, user_message)
             ):
                 yield event
 
@@ -224,8 +231,9 @@ class BIRRemediationService:
                         )
 
             if agent_failed:
-                # Audit only — no UI emit, no raise. Skip diff/save-as-generated
-                # since the agent didn't actually finish successfully.
+                # Tell the UI why, then skip diff/save-as-generated since the agent
+                # didn't actually finish successfully.
+                yield streamer.emit("error", failure_reason)
                 logger.error(
                     f"Agent reported failure: {failure_reason}",
                     extra={
@@ -260,13 +268,15 @@ class BIRRemediationService:
                 )
 
         except Exception as e:
-            logger.exception(
-                "BIR remediation generate failed",
-                extra={
-                    "agent": "BIR", "outcome": "failure",
-                    "duration_ms": int((time.monotonic() - started) * 1000),
-                },
-            )
+            failure = {
+                "agent": "BIR", "outcome": "failure",
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            }
+            if isinstance(e, ImageReadError):
+                # Expected and fixable by the user (bad login, registry down): one line, no trace.
+                logger.warning("BIR remediation generate failed: %s", e, extra=failure)
+            else:
+                logger.exception("BIR remediation generate failed", extra=failure)
             yield streamer.emit("error", str(e))
 
             # Audit event for Remediation Failed
@@ -312,3 +322,70 @@ class BIRRemediationService:
                     "session_id": claude_session_id,
                 },
             )
+
+
+class BIRWithoutDockerfileService(BIRRemediationService):
+    """BIR remediation for an artifact scan that has no Dockerfile.
+
+    The history, audit and streaming are the ones of BIRRemediationService. Only the agent differs:
+    it reads the image from its registry instead of a Dockerfile. The registry credential goes to
+    the agent only, never to the remediation history.
+    """
+
+    def __init__(
+        self,
+        registry_auth: Optional[dict],
+        component: str,
+        version: str,
+        purl: str,
+        vulnerabilities: List[dict],
+        vulnerability_id: str,
+        artifact_name: str,
+        sbom_details: Optional[dict] = None,
+        remediation_id: Optional[str] = None,
+        team_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        scan_id: Optional[str] = None,
+        scan_type: Optional[str] = None,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        severity: Optional[str] = None,
+        context_type: Optional[str] = None,
+        started_by: Optional[str] = None,
+        artifact_tag: Optional[str] = None,
+        artifact_sha: Optional[str] = None,
+        repository: Optional[str] = None,
+    ):
+        super().__init__(
+            component=component,
+            version=version,
+            purl=purl,
+            vulnerabilities=vulnerabilities,
+            vulnerability_id=vulnerability_id,
+            remediation_id=remediation_id,
+            team_id=team_id,
+            user_email=user_email,
+            scan_id=scan_id,
+            scan_type=scan_type,
+            project_id=project_id,
+            project_name=project_name,
+            severity=severity,
+            context_type=context_type,
+            started_by=started_by,
+            artifact_tag=artifact_tag,
+            artifact_sha=artifact_sha,
+            artifact_name=artifact_name,
+            repository=repository,
+        )
+        self.agent = get_bir_without_dockerfile_agent(
+            provider=settings.REMEDIATION_AGENT,
+            image={"name": artifact_name, "tag": artifact_tag, "sha": artifact_sha},
+            registry_auth=registry_auth,
+            sbom_details=sbom_details,
+        )
+
+    def _solutionize(self, session_id, message_type, user_message):
+        # This agent has no Dockerfile argument.
+        return self.agent.solutionize(
+            session_id, self.vulnerability, message_type, user_message
+        )
