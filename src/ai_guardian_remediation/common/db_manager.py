@@ -15,6 +15,9 @@ class NoOpDatabaseManager:
     def bind_session(self, session_id: Optional[str]) -> None:
         pass
 
+    def get_conversation(self) -> list[str]:
+        return []
+
     async def save_remediation(self, remediation_id: str = None, *args, **kwargs) -> Optional[str]:
         return remediation_id
 
@@ -47,6 +50,20 @@ class DatabaseManager:
     def bind_session(self, session_id: Optional[str]) -> None:
         """Record the session a follow-up or approval request resumes."""
         self._session_id = session_id or None
+
+    def get_conversation(self) -> list[str]:
+        """The stream events stored so far for the bound session's remediation (empty when there are none)."""
+        try:
+            if self._row_id:
+                row = self.remediation.get_remediation_by_id(self._row_id)
+            elif self._session_id:
+                row = self.remediation.get_remediation_by_session_id(self._session_id)
+            else:
+                return []
+            return list((row or {}).get("conversation") or [])
+        except Exception:
+            logger.error("Failed to read the conversation: (details hidden for security)")
+            return []
 
     async def _update_remediation(
         self,

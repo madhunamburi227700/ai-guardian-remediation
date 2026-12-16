@@ -403,15 +403,16 @@ class SASTRemediationService:
             fix_branch = create_branch_name_for_sast_remediation(
                 self.rule, self.line_no
             )
-            self.git_manager.commit_to_branch(
-                fix_branch, f"fix: {self.rule}-{self.line_no}"
-            )
-
             scm_provider = get_git_provider(
                 provider_type=self.provider,
                 repo_url=self.git_remote_url,
                 clone_path=self.clone_path,
                 token=self.git_token,
+            )
+
+            self.git_manager.commit_to_branch(
+                fix_branch, f"fix: {self.rule}-{self.line_no}",
+                author=scm_provider.get_commit_author(),
             )
 
             pr_link = scm_provider.create_pull_request(

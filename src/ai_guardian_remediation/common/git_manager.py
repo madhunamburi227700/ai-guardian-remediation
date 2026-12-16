@@ -6,6 +6,11 @@ import base64
 import logging
 from typing import Optional
 
+from ai_guardian_remediation.common.commit_author import (
+    CommitAuthor,
+    default_commit_author,
+)
+
 logger = logging.getLogger(__name__)
 
 # A full git commit SHA (shallow fetch-by-SHA generally requires the full 40 chars).
@@ -185,7 +190,29 @@ class GitRepoManager:
             return None
 
     # TODO: The pushing business should be moved to the other class that handles PR creation
-    def commit_to_branch(self, branch: str, commit_message: str):
+    def changed_files(self) -> list[str]:
+        """Paths the agent changed in the working tree, including new files. Empty when it cannot tell."""
+        try:
+            status = git.Repo(self.clone_path).git.status("--porcelain", "-z")
+        except Exception:
+            logger.error("Failed to list the changed files: (details hidden for security)")
+            return []
+        paths = []
+        entries = iter(status.split("\0"))
+        for entry in entries:
+            if len(entry) < 4:
+                continue
+            paths.append(entry[3:])
+            if entry[0] in "RC":  # a rename or copy is followed by its source path
+                next(entries, None)
+        return paths
+
+    def commit_to_branch(
+        self,
+        branch: str,
+        commit_message: str,
+        author: Optional[CommitAuthor] = None,
+    ):
         if not os.path.exists(self.clone_path):
             msg = "Cloned repository directory does not exist (may have been deleted)"
             logger.error(msg)
@@ -196,7 +223,9 @@ class GitRepoManager:
         try:
             repo.git.checkout("HEAD", b=branch)
             repo.git.add(A=True)
-            repo.index.commit(commit_message)
+            actor = author or default_commit_author()
+            git_actor = git.Actor(actor.name, actor.email)
+            repo.index.commit(commit_message, author=git_actor, committer=git_actor)
 
             self._git_exec(
                 "-C", self.clone_path,

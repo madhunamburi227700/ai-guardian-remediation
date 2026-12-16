@@ -150,3 +150,89 @@ def test_cleanup_repo(remote, tmp_path):
     mgr.clone_repo()
     mgr.cleanup_repo()
     assert not (tmp_path / "clone").exists()
+
+
+# --- the author of a remediation commit (AR-948) ---------------------------------------------
+# In the container there is no git identity, so a commit without an explicit author was written
+# as appuser@<pod name>, which GitHub shows as a ghost user.
+
+from ai_guardian_remediation.common.commit_author import CommitAuthor  # noqa: E402
+from ai_guardian_remediation.config import settings  # noqa: E402
+
+
+def _commit_identity(bare, branch):
+    """author name, author email, committer name, committer email of the commit on the remote."""
+    return _git(bare, "log", "-1", "--format=%an|%ae|%cn|%ce", branch)
+
+
+def _fix_and_commit(remote, tmp_path, **commit_kwargs):
+    bare, _ = remote
+    mgr = _manager(remote, tmp_path)
+    mgr.clone_repo()
+    (tmp_path / "clone" / "app.py").write_text("print('fixed')\n")
+    mgr.commit_to_branch("fix/cve", "fix: CVE-1-pkg", **commit_kwargs)
+    return bare
+
+
+def test_commit_uses_the_given_author_as_author_and_committer(remote, tmp_path):
+    author = CommitAuthor("Ada Lovelace", "12+ada@users.noreply.github.com")
+    bare = _fix_and_commit(remote, tmp_path, author=author)
+    assert _commit_identity(bare, "fix/cve") == (
+        "Ada Lovelace|12+ada@users.noreply.github.com|"
+        "Ada Lovelace|12+ada@users.noreply.github.com"
+    )
+
+
+def test_commit_without_an_author_carries_the_service_identity(remote, tmp_path):
+    bare = _fix_and_commit(remote, tmp_path)
+    expected = f"{settings.GIT_COMMIT_AUTHOR_NAME}|{settings.GIT_COMMIT_AUTHOR_EMAIL}"
+    assert _commit_identity(bare, "fix/cve") == f"{expected}|{expected}"
+
+
+def test_commit_in_a_container_without_a_git_identity_is_not_appuser(
+    remote, tmp_path, monkeypatch
+):
+    # Production: no GIT_* variables and no git config, so git would invent user@hostname.
+    for key in IDENTITY:
+        monkeypatch.delenv(key)
+    empty_home = tmp_path / "home"
+    empty_home.mkdir()
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+
+    bare = _fix_and_commit(remote, tmp_path)
+
+    identity = _commit_identity(bare, "fix/cve")
+    assert identity.startswith(settings.GIT_COMMIT_AUTHOR_NAME)
+    assert "appuser" not in identity
+
+
+# --- the files a fix changed (AR-947) ---------------------------------------------------------
+
+def test_changed_files_lists_edited_and_new_files(remote, tmp_path):
+    mgr = _manager(remote, tmp_path)
+    mgr.clone_repo()
+    (tmp_path / "clone" / "app.py").write_text("print('changed')\n")
+    (tmp_path / "clone" / "uv.lock").write_text("lock\n")
+    assert sorted(mgr.changed_files()) == ["app.py", "uv.lock"]
+
+
+def test_changed_files_is_empty_when_nothing_changed(remote, tmp_path):
+    mgr = _manager(remote, tmp_path)
+    mgr.clone_repo()
+    assert mgr.changed_files() == []
+
+
+def test_changed_files_handles_names_with_spaces_and_renames(remote, tmp_path):
+    mgr = _manager(remote, tmp_path)
+    mgr.clone_repo()
+    clone = tmp_path / "clone"
+    (clone / "my file.txt").write_text("x\n")
+    _git(clone, "mv", "app.py", "renamed.py")
+    assert sorted(mgr.changed_files()) == ["my file.txt", "renamed.py"]
+
+
+def test_changed_files_is_empty_when_the_folder_is_gone(tmp_path):
+    mgr = GitRepoManager(f"file://{tmp_path}/missing.git", str(tmp_path / "gone"), branch="x")
+    assert mgr.changed_files() == []

@@ -4,6 +4,9 @@ from github import Github
 
 import time
 
+from typing import Optional
+
+from ai_guardian_remediation.common.commit_author import CommitAuthor
 from ai_guardian_remediation.common.scm_providers.base import (
     SCMProvider,
     http_status_from_exception,
@@ -25,6 +28,29 @@ class GithubProvider(SCMProvider):
         if path.endswith(".git"):
             path = path[:-4]
         return path.strip("/")
+
+    def get_commit_author(self) -> Optional[CommitAuthor]:
+        """The token's owner, with the noreply address GitHub links to that account.
+
+        Works for tokens that belong to a user (classic and fine-grained personal access tokens): it reads
+        GET /user. A GitHub App installation token has no user, so GitHub answers 403 and the commit is made
+        as the service identity (the pull request is opened by the App's bot anyway). That warning is expected
+        for App-based installs.
+        """
+        try:
+            user = Github(self.token).get_user()
+            login, user_id, name = user.login, user.id, user.name
+        except Exception as exc:
+            # Only the status is logged: the message may hold request data.
+            logger.warning(
+                "Could not read the GitHub token's owner; committing as the service",
+                extra={"provider": "github", "status": http_status_from_exception(exc)},
+            )
+            return None
+        return CommitAuthor(
+            name=name or login,
+            email=f"{user_id}+{login}@users.noreply.github.com",
+        )
 
     def create_pull_request(self, target_branch, source_branch, title, body) -> str:
         try:

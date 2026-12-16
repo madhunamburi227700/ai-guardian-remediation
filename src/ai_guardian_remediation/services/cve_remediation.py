@@ -1,3 +1,4 @@
+import anyio
 import os
 import time
 import uuid
@@ -17,6 +18,13 @@ from ai_guardian_remediation.core.agents.cve_remediation import (
 from ai_guardian_remediation.config import settings
 
 from ai_guardian_remediation.core.agents.cve_remediation.factory import get_cve_agent
+from ai_guardian_remediation.common.claude_sdk import ask_claude_for_text
+from ai_guardian_remediation.common.commit_message import (
+    CommitFacts,
+    build_commit_message,
+    pull_request_text,
+    summarize_reason,
+)
 from ai_guardian_remediation.common.git_manager import GitRepoManager
 
 from ai_guardian_remediation.common.utils import (
@@ -368,24 +376,29 @@ class CVERemediationService:
             )
 
         finally:
-            # Send completion marker
             logger.info(
                 "CVE remediation generate finished",
                 extra={"duration_ms": int((time.monotonic() - started) * 1000)},
             )
-            yield streamer.emit("done")
-            await self.db_manager.save_remediation(
-                self.remediation_id,
-                self.vulnerability_id,
-                self.team_id,
-                None,
-                {
-                    "conversation": streamer.all(),
-                    "agent_name": "CVE",
-                    "tokens_used": total_tokens,
-                    "session_id": claude_session_id,
-                },
-            )
+            done_event = streamer.emit("done")
+            # Save the conversation BEFORE the completion marker is sent. A client that stops reading as soon as
+            # it sees "done" (or a stream the UI aborts to send the next question) ends this generator at the
+            # yield, so anything after it never runs. The commit message is written from this conversation, so
+            # a question that is not saved never reaches it. Shielded: a cancelled request still saves.
+            with anyio.CancelScope(shield=True):
+                await self.db_manager.save_remediation(
+                    self.remediation_id,
+                    self.vulnerability_id,
+                    self.team_id,
+                    None,
+                    {
+                        "conversation": streamer.all(),
+                        "agent_name": "CVE",
+                        "tokens_used": total_tokens,
+                        "session_id": claude_session_id,
+                    },
+                )
+            yield done_event  # Send completion marker
 
     async def apply_fix(self, session_id: str = None):
         self.db_manager.bind_session(session_id)
@@ -403,15 +416,16 @@ class CVERemediationService:
             fix_branch = create_branch_name_for_cve_remediation(
                 self.cve_id, self.package
             )
-            self.git_manager.commit_to_branch(
-                fix_branch, f"fix: {self.cve_id}-{self.package}"
-            )
-
             scm_provider = get_git_provider(
                 provider_type=self.provider,
                 repo_url=self.git_remote_url,
                 clone_path=self.clone_path,
                 token=self.git_token,
+            )
+
+            self.git_manager.commit_to_branch(
+                fix_branch, f"fix: {self.cve_id}-{self.package}",
+                author=scm_provider.get_commit_author(),
             )
 
             pr_link = scm_provider.create_pull_request(
@@ -579,6 +593,17 @@ class CVEBulkRemediationService(CVERemediationService):
             "agent_category": "CVE_agent",
         }
 
+    async def _commit_message(self) -> str:
+        """The message of the fix commit (AR-947): the facts we control, plus a short reason that a model
+        writes from the conversation. Without a reason the message still holds the facts."""
+        facts = CommitFacts(
+            package=self.package,
+            cve_ids=tuple(self.cve_ids),
+            changed_files=tuple(self.git_manager.changed_files()),
+        )
+        reason = await summarize_reason(facts, self.db_manager.get_conversation(), ask_claude_for_text)
+        return build_commit_message(facts, reason)
+
     async def apply_fix(self, session_id: str = None):
         self.db_manager.bind_session(session_id)
         started = time.monotonic()
@@ -595,10 +620,6 @@ class CVEBulkRemediationService(CVERemediationService):
             fix_branch = create_branch_name_for_cve_remediation(
                 self.cve_ids[0], self.package
             )
-            self.git_manager.commit_to_branch(
-                fix_branch, f"fix: {self.cve_ids[0]}-{self.package}"
-            )
-
             scm_provider = get_git_provider(
                 provider_type=self.provider,
                 repo_url=self.git_remote_url,
@@ -606,12 +627,27 @@ class CVEBulkRemediationService(CVERemediationService):
                 token=self.git_token,
             )
 
+            commit_message = await self._commit_message()
+            # Shown so the user can see what will be committed; the UI may ignore an event type it does not know.
+            yield streamer.emit("commit_message", commit_message)
+            self.git_manager.commit_to_branch(
+                fix_branch,
+                commit_message,
+                author=scm_provider.get_commit_author(),
+            )
+
             cve_ids_str = ", ".join(self.cve_ids)
+            # The pull request shows the same text as the commit: the subject as the title, the rest as the body.
+            pr_title, pr_body = pull_request_text(
+                commit_message,
+                f"fix: cve-remediation-{self.package}",
+                pr_bulk_template.format(cve_ids=cve_ids_str, package=self.package),
+            )
             pr_link = scm_provider.create_pull_request(
                 target_branch=self.branch,
                 source_branch=fix_branch,
-                title=f"fix: cve-remediation-{self.package}",
-                body=pr_bulk_template.format(cve_ids=cve_ids_str, package=self.package),
+                title=pr_title,
+                body=pr_body,
             )
 
             audit.emit_event(

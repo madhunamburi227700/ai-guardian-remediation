@@ -1,4 +1,7 @@
 from abc import ABC, abstractmethod
+from typing import Optional
+
+from ai_guardian_remediation.common.commit_author import CommitAuthor
 
 
 def http_status_from_exception(exc: BaseException):
@@ -15,6 +18,13 @@ class SCMProvider(ABC):
     @abstractmethod
     def create_pull_request(self, **kwargs) -> str:
         pass
+
+    def get_commit_author(self) -> Optional[CommitAuthor]:
+        """Who owns the token, as a git author the host can link to their account.
+
+        None when the host cannot say; the commit then carries the service's own identity.
+        """
+        return None
 
 
 def get_git_provider(provider_type, repo_url, clone_path, token):

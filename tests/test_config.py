@@ -29,3 +29,21 @@ def test_default_heartbeat_interval(monkeypatch):
     monkeypatch.delenv("REMEDIATION_HEARTBEAT_INTERVAL", raising=False)
     importlib.reload(config)
     assert config.settings.REMEDIATION_HEARTBEAT_INTERVAL == 30
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_a_blank_commit_author_setting_falls_back_to_the_default(monkeypatch, value):
+    from ai_guardian_remediation.config import _text_env
+
+    if value is None:
+        monkeypatch.delenv("X_AUTHOR", raising=False)
+    else:
+        monkeypatch.setenv("X_AUTHOR", value)
+    assert _text_env("X_AUTHOR", "default name") == "default name"
+
+
+def test_a_set_commit_author_setting_is_used_without_surrounding_spaces(monkeypatch):
+    from ai_guardian_remediation.config import _text_env
+
+    monkeypatch.setenv("X_AUTHOR", "  Release Bot ")
+    assert _text_env("X_AUTHOR", "default name") == "Release Bot"

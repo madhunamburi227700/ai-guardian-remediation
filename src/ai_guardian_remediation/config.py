@@ -5,6 +5,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _text_env(name: str, default: str) -> str:
+    """An environment variable, or the default when it is unset, empty or only spaces (a Helm value
+    rendered as "" must not become a blank commit identity, which git rejects)."""
+    return (os.getenv(name) or "").strip() or default
+
+
 def _positive_float_env(name: str, default: float) -> float:
     """Read a positive, finite float from the environment; fail fast at import."""
     raw = os.getenv(name, str(default))
@@ -34,6 +40,14 @@ class Settings:
     CSPM_MCP_BASE_URL = os.getenv("CSPM_MCP_BASE_URL", "http://localhost:8082")
     CSPM_MCP_TIMEOUT_SECONDS = int(os.getenv("CSPM_MCP_TIMEOUT_SECONDS", "30"))
     TRACE_TO_LANGFUSE = os.getenv("TRACE_TO_LANGFUSE", "false").lower() == "true"
+
+    # The git author of a remediation commit when the host cannot say who owns the token (AR-948).
+    # On GitHub the author is the token's owner instead, so the commit links to the same account
+    # that opens the pull request.
+    GIT_COMMIT_AUTHOR_NAME = _text_env("GIT_COMMIT_AUTHOR_NAME", "AI Guardian Remediation")
+    GIT_COMMIT_AUTHOR_EMAIL = _text_env(
+        "GIT_COMMIT_AUTHOR_EMAIL", "ai-guardian-remediation@opsmx.io"
+    )
 
     # Logging. JSON logging is always on (it feeds Elasticsearch) and is NOT tied to
     # TELEMETRY_ENABLED, which only controls OTEL metrics.
