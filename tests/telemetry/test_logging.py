@@ -177,7 +177,7 @@ def test_track_id_links_separate_requests_but_run_id_does_not(lines):
 def test_db_writes_log_outcome_and_duration(lines):
     from unittest.mock import MagicMock
 
-    from ai_guardian_remediation.storage.db.remediation import SQLRemediation
+    from ai_guardian_remediation.storage.db.v1.remediation import SQLRemediation
 
     ok = SQLRemediation(MagicMock())
     assert ok.create_remediation(id=None, vulnerability_id="v", team_id="t")

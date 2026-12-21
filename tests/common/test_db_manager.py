@@ -1,7 +1,7 @@
 """Unit tests for ai_guardian_remediation.common.db_manager"""
 import pytest
 from ai_guardian_remediation.common.db_manager import DatabaseManager, NoOpDatabaseManager
-from ai_guardian_remediation.storage.db.remediation import Status
+from ai_guardian_remediation.storage.db.v1.remediation import Status
 
 
 # ── NoOpDatabaseManager ───────────────────────────────────────────────────────

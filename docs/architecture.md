@@ -76,11 +76,11 @@ The service is **stateless at the HTTP layer** except for:
 
 | Domain | API | Service | Agent factory | PR apply? |
 |--------|-----|---------|---------------|-----------|
-| CVE / SCA | `api/cve_remediation.py` | `services/cve_remediation.py` | `get_cve_agent` | Yes |
-| SAST | `api/sast_remediation.py` | `services/sast_remediation.py` | `get_sast_agent` | Yes (`process_approval`) |
-| CSPM | `api/cspm_remediation.py` | `services/cspm_remediation.py` | `get_cspm_agent` | No |
-| BIR | `api/bir_remediation.py` | `services/bir_remediation.py` | `get_bir_agent` | No |
-| False positive | `api/false_positive.py` | `services/false_positive.py` | `get_false_positive_agent` | N/A |
+| CVE / SCA | `api/v1/cve_remediation.py` | `services/v1/cve_remediation.py` | `get_cve_agent` | Yes |
+| SAST | `api/v1/sast_remediation.py` | `services/v1/sast_remediation.py` | `get_sast_agent` | Yes (`process_approval`) |
+| CSPM | `api/v1/cspm_remediation.py` | `services/v1/cspm_remediation.py` | `get_cspm_agent` | No |
+| BIR | `api/v1/bir_remediation.py` | `services/v1/bir_remediation.py` | `get_bir_agent` | No |
+| False positive | `api/v1/false_positive.py` | `services/v1/false_positive.py` | `get_false_positive_agent` | N/A |
 
 ### Agent factory pattern
 
@@ -284,8 +284,8 @@ Optional agent tracing: `TRACE_TO_LANGFUSE=true` (credentials via Langfuse env v
 
 To add a new remediation type:
 
-1. Define `api/<domain>.py` router + Pydantic request model  
-2. Implement `services/<domain>.py` orchestration  
+1. Define `api/v1/<domain>.py` router + Pydantic request model  
+2. Implement `services/v1/<domain>.py` orchestration  
 3. Add `core/agents/<domain>/` with `base.py`, `factory.py`, `claude_code/agent.py` + `prompts.py`  
 4. Register the router in `main.py`  
 5. Document the contract in [api.md](api.md) and flow in [flows.md](flows.md)

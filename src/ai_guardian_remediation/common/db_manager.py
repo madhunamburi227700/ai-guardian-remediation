@@ -3,10 +3,10 @@ import logging
 from typing import Optional
 from sqlalchemy.orm import Session
 
-from ai_guardian_remediation.storage.db.remediation import SQLRemediation, Status
-from ai_guardian_remediation.storage.db.vulnerabilities import SQLVulnerabilities
-from ai_guardian_remediation.storage.db.scans import SQLScans
-from ai_guardian_remediation.storage.db.projects import SQLProjects
+from ai_guardian_remediation.storage.db.v1.remediation import SQLRemediation, Status
+from ai_guardian_remediation.storage.db.v1.vulnerabilities import SQLVulnerabilities
+from ai_guardian_remediation.storage.db.v1.scans import SQLScans
+from ai_guardian_remediation.storage.db.v1.projects import SQLProjects
 
 logger = logging.getLogger(__name__)
 

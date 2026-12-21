@@ -10,7 +10,7 @@ def make_api_mock_service(mocker):
 
         def test_something(mocker, make_api_mock_service):
             mock_svc = make_api_mock_service(
-                "ai_guardian_remediation.api.sast_remediation.SASTRemediationService",
+                "ai_guardian_remediation.api.v1.sast_remediation.SASTRemediationService",
                 methods=["generate_fix", "process_approval"],
             )
     """
