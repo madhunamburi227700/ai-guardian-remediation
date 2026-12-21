@@ -49,6 +49,11 @@ class Settings:
         "GIT_COMMIT_AUTHOR_EMAIL", "ai-guardian-remediation@opsmx.io"
     )
 
+    # v2 remediation: where the caller's source code is mounted in the container.
+    # A request names a path relative to this folder; the service reads it and never writes to it.
+    # The mount must be read-only (see manifests/deployment.yaml).
+    SOURCE_CODE_ROOT = _text_env("SOURCE_CODE_ROOT", "/source-code")
+
     # Logging. JSON logging is always on (it feeds Elasticsearch) and is NOT tied to
     # TELEMETRY_ENABLED, which only controls OTEL metrics.
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()

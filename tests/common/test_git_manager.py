@@ -236,3 +236,130 @@ def test_changed_files_handles_names_with_spaces_and_renames(remote, tmp_path):
 def test_changed_files_is_empty_when_the_folder_is_gone(tmp_path):
     mgr = GitRepoManager(f"file://{tmp_path}/missing.git", str(tmp_path / "gone"), branch="x")
     assert mgr.changed_files() == []
+
+
+# ---- patches from a scratch copy -----------------------------------------------------
+
+
+def _cloned(remote, tmp_path, name="clone"):
+    bare, sha = remote
+    mgr = GitRepoManager(
+        f"file://{bare}", str(tmp_path / name), branch="main", commit=sha
+    )
+    assert mgr.clone_repo()
+    return mgr, sha
+
+
+def test_build_patch_has_edits_and_new_files_and_keeps_the_final_newline(remote, tmp_path):
+    mgr, sha = _cloned(remote, tmp_path)
+    (tmp_path / "clone" / "app.py").write_text("print('fixed')\n")
+    (tmp_path / "clone" / "added.py").write_text("print('new')\n")
+
+    patch = mgr.build_patch(sha)
+
+    assert "print('fixed')" in patch
+    assert "added.py" in patch  # plain `git diff` leaves a new file out
+    assert patch.endswith("\n")
+
+
+def test_build_patch_is_empty_when_nothing_changed(remote, tmp_path):
+    mgr, sha = _cloned(remote, tmp_path)
+    assert mgr.build_patch(sha) == ""
+
+
+def test_build_patch_works_on_a_detached_head_without_a_branch(remote, tmp_path):
+    mgr, sha = _cloned(remote, tmp_path)
+    assert mgr.get_current_branch() is None  # why calculate_branch_diff cannot be used here
+    (tmp_path / "clone" / "app.py").write_text("x = 1\n")
+    assert mgr.build_patch(sha)
+
+
+def test_a_patch_with_a_binary_file_applies_on_a_fresh_clone(remote, tmp_path):
+    mgr, sha = _cloned(remote, tmp_path, "work")
+    (tmp_path / "work" / "logo.bin").write_bytes(bytes(range(256)))
+    patch = mgr.build_patch(sha)
+    assert "GIT binary patch" in patch
+
+    fresh, _ = _cloned(remote, tmp_path, "fresh")
+    assert fresh.apply_patch(patch, check_only=True) == (True, "")
+    assert fresh.apply_patch(patch) == (True, "")
+    assert (tmp_path / "fresh" / "logo.bin").read_bytes() == bytes(range(256))
+
+
+def test_build_patch_returns_none_when_the_clone_is_missing(remote, tmp_path):
+    mgr = _manager(remote, tmp_path)  # never cloned
+    assert mgr.build_patch("0" * 40) is None
+
+
+def test_reset_to_undoes_edits_and_removes_new_files(remote, tmp_path):
+    mgr, sha = _cloned(remote, tmp_path)
+    (tmp_path / "clone" / "app.py").write_text("changed\n")
+    (tmp_path / "clone" / "added.py").write_text("new\n")
+    (tmp_path / "clone" / "folder").mkdir()
+    (tmp_path / "clone" / "folder" / "inner.py").write_text("new\n")
+
+    assert mgr.reset_to(sha) is True
+
+    assert (tmp_path / "clone" / "app.py").read_text() == "print('hi')\n"
+    assert not (tmp_path / "clone" / "added.py").exists()
+    assert not (tmp_path / "clone" / "folder").exists()
+    assert mgr.build_patch(sha) == ""
+
+
+def test_reset_to_returns_false_for_an_unknown_commit(remote, tmp_path):
+    mgr, _ = _cloned(remote, tmp_path)
+    assert mgr.reset_to("0" * 40) is False
+
+
+def test_apply_patch_check_only_leaves_the_tree_alone(remote, tmp_path):
+    work, sha = _cloned(remote, tmp_path, "work")
+    (tmp_path / "work" / "app.py").write_text("print('fixed')\n")
+    patch = work.build_patch(sha)
+
+    fresh, _ = _cloned(remote, tmp_path, "fresh")
+    assert fresh.apply_patch(patch, check_only=True) == (True, "")
+    assert (tmp_path / "fresh" / "app.py").read_text() == "print('hi')\n"
+
+
+def test_apply_patch_says_why_a_patch_does_not_apply(remote, tmp_path):
+    work, sha = _cloned(remote, tmp_path, "work")
+    (tmp_path / "work" / "app.py").write_text("print('fixed')\n")
+    patch = work.build_patch(sha)
+
+    other, _ = _cloned(remote, tmp_path, "other")
+    (tmp_path / "other" / "app.py").write_text("print('someone else')\n")  # same line changed
+    ok, message = other.apply_patch(patch, check_only=True)
+
+    assert ok is False
+    assert "app.py" in message
+
+
+def test_apply_patch_rejects_garbage(remote, tmp_path):
+    mgr, _ = _cloned(remote, tmp_path)
+    ok, message = mgr.apply_patch("this is not a patch\n", check_only=True)
+    assert ok is False
+    assert message
+
+
+def test_safe_directory_is_passed_to_git_only_when_given(remote, tmp_path, mocker):
+    execute = mocker.patch("git.cmd.Git.execute", return_value="")
+    bare, _ = remote
+
+    GitRepoManager(f"file://{bare}", str(tmp_path / "a"), branch="main")._git_exec("status")
+    assert "safe.directory" not in " ".join(execute.call_args.args[0])
+
+    GitRepoManager(
+        f"file://{bare}", str(tmp_path / "b"), branch="main", safe_directory="/source-code/x"
+    )._git_exec("status")
+    assert execute.call_args.args[0][:3] == ["git", "-c", "safe.directory=/source-code/x"]
+
+
+def test_safe_directory_and_a_token_can_be_used_together(remote, tmp_path, mocker):
+    execute = mocker.patch("git.cmd.Git.execute", return_value="")
+    bare, _ = remote
+    GitRepoManager(
+        f"file://{bare}", str(tmp_path / "c"), branch="main", token="t", safe_directory="/s"
+    )._git_exec("status")
+    command = execute.call_args.args[0]
+    assert "safe.directory=/s" in command
+    assert any(part.startswith("http.extraHeader=") for part in command)

@@ -47,3 +47,23 @@ def test_a_set_commit_author_setting_is_used_without_surrounding_spaces(monkeypa
 
     monkeypatch.setenv("X_AUTHOR", "  Release Bot ")
     assert _text_env("X_AUTHOR", "default name") == "Release Bot"
+
+
+def test_source_code_root_defaults_to_the_mount_path(monkeypatch):
+    monkeypatch.delenv("SOURCE_CODE_ROOT", raising=False)
+    importlib.reload(config)
+    assert config.settings.SOURCE_CODE_ROOT == "/source-code"
+
+
+def test_source_code_root_can_be_set(monkeypatch):
+    monkeypatch.setenv("SOURCE_CODE_ROOT", "/mnt/partner-code")
+    importlib.reload(config)
+    assert config.settings.SOURCE_CODE_ROOT == "/mnt/partner-code"
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_source_code_root_falls_back_to_the_default(monkeypatch, blank):
+    # A Helm value rendered as "" must not turn into an empty root.
+    monkeypatch.setenv("SOURCE_CODE_ROOT", blank)
+    importlib.reload(config)
+    assert config.settings.SOURCE_CODE_ROOT == "/source-code"
