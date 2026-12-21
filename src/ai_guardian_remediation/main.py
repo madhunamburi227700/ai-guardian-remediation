@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from ai_guardian_remediation.common.scheduler.core import schedule_tasks
-from ai_guardian_remediation.api import (
+from ai_guardian_remediation.api.v1 import (
     cspm_remediation,
     cve_remediation,
     sast_remediation,
@@ -81,13 +81,13 @@ async def lifespan(app: FastAPI):
 
     if _Session is not None:
         from ai_guardian_remediation.storage.db import db as _db
-        from ai_guardian_remediation.storage.db.fp_analysis import (
+        from ai_guardian_remediation.storage.db.v1.fp_analysis import (
             ensure_fp_analysis_schema,
         )
-        from ai_guardian_remediation.storage.db.false_positive_detection import (
+        from ai_guardian_remediation.storage.db.v1.false_positive_detection import (
             ensure_fp_detection_schema,
         )
-        from ai_guardian_remediation.storage.db.fp_sca_detection import (
+        from ai_guardian_remediation.storage.db.v1.fp_sca_detection import (
             ensure_fp_sca_detection_schema,
         )
 
@@ -100,14 +100,14 @@ async def lifespan(app: FastAPI):
             logger.exception("Failed to ensure false-positive detection schema")
 
         try:
-            from ai_guardian_remediation.storage.db.projects import (
+            from ai_guardian_remediation.storage.db.v1.projects import (
                 ensure_projects_schema,
             )
-            from ai_guardian_remediation.storage.db.scans import ensure_scans_schema
-            from ai_guardian_remediation.storage.db.vulnerabilities import (
+            from ai_guardian_remediation.storage.db.v1.scans import ensure_scans_schema
+            from ai_guardian_remediation.storage.db.v1.vulnerabilities import (
                 ensure_vulnerabilities_schema,
             )
-            from ai_guardian_remediation.storage.db.remediation import (
+            from ai_guardian_remediation.storage.db.v1.remediation import (
                 ensure_remediation_schema,
             )
 

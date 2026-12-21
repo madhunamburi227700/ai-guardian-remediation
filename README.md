@@ -148,7 +148,8 @@ src/ai_guardian_remediation/
   services/               # Orchestration (clone, agent, PR, DB)
   core/agents/            # Claude agents + factories per domain
   common/                 # git, SSE, MCP client, SCM, email, scheduler
-  storage/db/             # SQLAlchemy models (remediations, FP)
+  storage/db/             # db.py: engine, session, schema helpers (shared)
+  storage/db/v1/          # SQLAlchemy models of v1 (remediations, FP)
   telemetry/              # Logging, OTEL metrics
 manifests/                # K8s Deployment + Service
 docs/                     # Architecture, flows, API reference
