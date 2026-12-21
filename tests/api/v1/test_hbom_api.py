@@ -1,9 +1,9 @@
-"""Tests for ai_guardian_remediation.api.hbom_remediation"""
+"""Tests for ai_guardian_remediation.api.v1.hbom_remediation"""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_guardian_remediation.api import hbom_remediation
+from ai_guardian_remediation.api.v1 import hbom_remediation
 
 test_app = FastAPI()
 test_app.include_router(hbom_remediation.router)
@@ -48,7 +48,7 @@ VALID_PAYLOAD = {
 }
 
 
-_HBOM_SVC_PATH = "ai_guardian_remediation.api.hbom_remediation.HBOMRemediationService"
+_HBOM_SVC_PATH = "ai_guardian_remediation.api.v1.hbom_remediation.HBOMRemediationService"
 _HBOM_METHODS = ["generate_fix"]
 
 
@@ -90,7 +90,7 @@ class TestHBOMFixEndpoint:
 
 class TestHBOMFixRequest:
     def _build(self, **overrides):
-        from ai_guardian_remediation.api.hbom_remediation import HBOMFixRequest
+        from ai_guardian_remediation.api.v1.hbom_remediation import HBOMFixRequest
         return HBOMFixRequest(**{**VALID_PAYLOAD, **overrides})
 
     def test_vulnerability_id_derived_when_absent(self):
@@ -162,7 +162,7 @@ class TestHBOMFixRequest:
         """HBOM devices aren't tied to a source project; projectId/projectName may be omitted."""
         payload = {k: v for k, v in VALID_PAYLOAD.items()
                    if k not in ("project_id", "project_name")}
-        from ai_guardian_remediation.api.hbom_remediation import HBOMFixRequest
+        from ai_guardian_remediation.api.v1.hbom_remediation import HBOMFixRequest
         req = HBOMFixRequest(**payload)
         assert req.project_id is None
         assert req.project_name is None
@@ -218,7 +218,7 @@ BLOCK_PAYLOAD = {
 
 class TestHBOMBlockPayload:
     def _build(self, **overrides):
-        from ai_guardian_remediation.api.hbom_remediation import HBOMFixRequest
+        from ai_guardian_remediation.api.v1.hbom_remediation import HBOMFixRequest
         return HBOMFixRequest(**{**BLOCK_PAYLOAD, **overrides})
 
     def test_identity_derived_from_asset_block(self):

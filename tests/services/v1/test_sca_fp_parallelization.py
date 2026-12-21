@@ -21,13 +21,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from ai_guardian_remediation.services import false_positive
+from ai_guardian_remediation.services.v1 import false_positive
 from ai_guardian_remediation.false_positive_detection.sca.group_vulnerabilities_by_component import (
     group_vulnerabilities_by_component,
     make_detection_id,
 )
 
-_SERVICE = "ai_guardian_remediation.services.false_positive"
+_SERVICE = "ai_guardian_remediation.services.v1.false_positive"
 _TRACK = "t1"
 
 

@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ai_guardian_remediation.common.commit_author import CommitAuthor
-from ai_guardian_remediation.services import cve_remediation
-from ai_guardian_remediation.services.cve_remediation import CVEBulkRemediationService
+from ai_guardian_remediation.services.v1 import cve_remediation
+from ai_guardian_remediation.services.v1.cve_remediation import CVEBulkRemediationService
 
-SERVICE = "ai_guardian_remediation.services.cve_remediation"
+SERVICE = "ai_guardian_remediation.services.v1.cve_remediation"
 
 
 def _event(**fields):

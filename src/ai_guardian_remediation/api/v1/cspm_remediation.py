@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
 
 from ai_guardian_remediation.config import settings
-from ai_guardian_remediation.services.cspm_remediation import CSPMRemediationService
+from ai_guardian_remediation.services.v1.cspm_remediation import CSPMRemediationService
 from pydantic import BaseModel, field_validator, ConfigDict
 
 logger = logging.getLogger(__name__)

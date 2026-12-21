@@ -1,10 +1,10 @@
-"""Tests for ai_guardian_remediation.api.cve_remediation"""
+"""Tests for ai_guardian_remediation.api.v1.cve_remediation"""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_guardian_remediation.api import cve_remediation
-from ai_guardian_remediation.api.cve_remediation import BulkFixRequest
+from ai_guardian_remediation.api.v1 import cve_remediation
+from ai_guardian_remediation.api.v1.cve_remediation import BulkFixRequest
 
 test_app = FastAPI()
 test_app.include_router(cve_remediation.router)
@@ -32,7 +32,7 @@ VALID_PAYLOAD = {
 }
 
 
-_CVE_SVC_PATH = "ai_guardian_remediation.api.cve_remediation.CVERemediationService"
+_CVE_SVC_PATH = "ai_guardian_remediation.api.v1.cve_remediation.CVERemediationService"
 _CVE_METHODS = ["generate_fix", "apply_fix"]
 
 
@@ -86,7 +86,7 @@ class TestCVEFixEndpointGenerate:
 class TestFixRequest:
     @pytest.mark.parametrize("session_id,expected", [("", None), ("my-session", "my-session")])
     def test_session_id_normalization(self, session_id, expected):
-        from ai_guardian_remediation.api.cve_remediation import FixRequest
+        from ai_guardian_remediation.api.v1.cve_remediation import FixRequest
         req = FixRequest(
             token="tok", platform="github", organization="org", repository="repo",
             cve_id="CVE-2024-1", package="pkg", message_type="start_generate",

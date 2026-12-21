@@ -1,10 +1,10 @@
 """SAST service: remediation rows are tracked by Claude Code session."""
 import pytest
 
-from ai_guardian_remediation.services import sast_remediation
+from ai_guardian_remediation.services.v1 import sast_remediation
 from ai_guardian_remediation.storage.db.remediation import Status
 
-_SERVICE = "ai_guardian_remediation.services.sast_remediation"
+_SERVICE = "ai_guardian_remediation.services.v1.sast_remediation"
 
 
 @pytest.fixture

@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from ai_guardian_remediation.common.event_streamer import EventStreamer
-from ai_guardian_remediation.services.cve_remediation import CVEBulkRemediationService
+from ai_guardian_remediation.services.v1.cve_remediation import CVEBulkRemediationService
 
-SERVICE = "ai_guardian_remediation.services.cve_remediation"
+SERVICE = "ai_guardian_remediation.services.v1.cve_remediation"
 SESSION = "123e4567-e89b-12d3-a456-426614174000"
 QUESTION = "Will the urllib3 1.24.1 pin still work with the new requests?"
 

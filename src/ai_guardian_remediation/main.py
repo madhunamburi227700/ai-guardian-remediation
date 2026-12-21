@@ -6,7 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from ai_guardian_remediation.common.scheduler.core import schedule_tasks
-from ai_guardian_remediation.api import (
+from ai_guardian_remediation.api.v1 import (
     cspm_remediation,
     cve_remediation,
     sast_remediation,

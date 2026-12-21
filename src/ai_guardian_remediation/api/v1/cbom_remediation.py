@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
 from typing import Annotated, List, Optional, Literal
 
-from ai_guardian_remediation.services.cbom_remediation import (
+from ai_guardian_remediation.services.v1.cbom_remediation import (
     CBOMRemediationService,
 )
 from pydantic import BaseModel, field_validator, model_validator

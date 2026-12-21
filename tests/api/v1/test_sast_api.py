@@ -1,9 +1,9 @@
-"""Tests for ai_guardian_remediation.api.sast_remediation"""
+"""Tests for ai_guardian_remediation.api.v1.sast_remediation"""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_guardian_remediation.api import sast_remediation
+from ai_guardian_remediation.api.v1 import sast_remediation
 
 test_app = FastAPI()
 test_app.include_router(sast_remediation.router)
@@ -33,7 +33,7 @@ VALID_PAYLOAD = {
 }
 
 
-_SAST_SVC_PATH = "ai_guardian_remediation.api.sast_remediation.SASTRemediationService"
+_SAST_SVC_PATH = "ai_guardian_remediation.api.v1.sast_remediation.SASTRemediationService"
 _SAST_METHODS = ["generate_fix", "process_approval"]
 
 
@@ -86,7 +86,7 @@ class TestSASTFixEndpointGenerate:
 class TestSASTFixRequest:
     @pytest.mark.parametrize("session_id,expected", [("", None), ("abc-123", "abc-123")])
     def test_session_id_normalization(self, session_id, expected):
-        from ai_guardian_remediation.api.sast_remediation import SASTFixRequest
+        from ai_guardian_remediation.api.v1.sast_remediation import SASTFixRequest
         req = SASTFixRequest(
             token="tok", platform="github", organization="org", repository="repo",
             branch="main", rule="r", rule_message="msg", file_path="f.py",

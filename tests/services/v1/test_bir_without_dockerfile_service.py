@@ -1,4 +1,4 @@
-"""Tests for ai_guardian_remediation.services.bir_remediation (BIRWithoutDockerfileService)"""
+"""Tests for ai_guardian_remediation.services.v1.bir_remediation (BIRWithoutDockerfileService)"""
 import inspect
 
 from ai_guardian_remediation.common.db_manager import NoOpDatabaseManager
@@ -6,7 +6,7 @@ from ai_guardian_remediation.common.image_registry.image_history import Registry
 from ai_guardian_remediation.core.agents.bir_remediation.claude_code.agent import (
     ClaudeCodeWithoutDockerfile,
 )
-from ai_guardian_remediation.services.bir_remediation import (
+from ai_guardian_remediation.services.v1.bir_remediation import (
     BIRRemediationService,
     BIRWithoutDockerfileService,
 )

@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
 from typing import Annotated, Optional, Literal
 
-from ai_guardian_remediation.services.sast_remediation import (
+from ai_guardian_remediation.services.v1.sast_remediation import (
     SASTRemediationService,
 )
 from pydantic import BaseModel, field_validator, ConfigDict

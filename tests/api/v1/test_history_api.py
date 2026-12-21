@@ -1,4 +1,4 @@
-"""Tests for ai_guardian_remediation.api.history"""
+"""Tests for ai_guardian_remediation.api.v1.history"""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_guardian_remediation.api import history
+from ai_guardian_remediation.api.v1 import history
 
 test_app = FastAPI()
 test_app.include_router(history.router)

@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
 from typing import Optional, Literal, List
 
-from ai_guardian_remediation.services.bir_remediation import (
+from ai_guardian_remediation.services.v1.bir_remediation import (
     BIRRemediationService, BIRWithoutDockerfileService,
 )
 

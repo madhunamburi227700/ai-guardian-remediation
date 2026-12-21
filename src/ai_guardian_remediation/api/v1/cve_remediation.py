@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.exceptions import HTTPException
 from typing import Annotated, List, Optional, Literal
 
-from ai_guardian_remediation.services.cve_remediation import (
+from ai_guardian_remediation.services.v1.cve_remediation import (
     CVERemediationService,
     CVEBulkRemediationService,
 )

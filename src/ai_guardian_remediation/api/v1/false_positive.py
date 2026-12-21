@@ -17,7 +17,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
-from ai_guardian_remediation.services.false_positive import (
+from ai_guardian_remediation.services.v1.false_positive import (
     CreateResult,
     FalsePositiveService,
     RunStatus,

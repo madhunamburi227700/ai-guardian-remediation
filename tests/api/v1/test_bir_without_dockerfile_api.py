@@ -1,16 +1,16 @@
-"""Tests for the BIR route that has no Dockerfile: ai_guardian_remediation.api.bir_remediation"""
+"""Tests for the BIR route that has no Dockerfile: ai_guardian_remediation.api.v1.bir_remediation"""
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ai_guardian_remediation.api import bir_remediation
-from ai_guardian_remediation.api.bir_remediation import FixWithoutDockerfileRequest
+from ai_guardian_remediation.api.v1 import bir_remediation
+from ai_guardian_remediation.api.v1.bir_remediation import FixWithoutDockerfileRequest
 
 test_app = FastAPI()
 test_app.include_router(bir_remediation.router)
 client = TestClient(test_app)
 
 URL = "/bir-remediation/v1/without-dockerfile"
-SERVICE = "ai_guardian_remediation.api.bir_remediation.BIRWithoutDockerfileService"
+SERVICE = "ai_guardian_remediation.api.v1.bir_remediation.BIRWithoutDockerfileService"
 
 PAYLOAD = {
     "team_id": "team-1",
