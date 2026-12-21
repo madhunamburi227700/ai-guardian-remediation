@@ -4,6 +4,7 @@ import os
 import re
 import base64
 import logging
+import subprocess
 from typing import Optional
 
 from ai_guardian_remediation.common.commit_author import (
@@ -20,11 +21,14 @@ _FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 # TODO: Refactor to move the provider related stuff outside of this class
 class GitRepoManager:
     def __init__(self, repo_url, clone_path, branch=None, token=None,
-                 commit: Optional[str] = None):
+                 commit: Optional[str] = None, safe_directory: Optional[str] = None):
         self.repo_url = repo_url
         self.clone_path = clone_path
         self.token = token
         self.commit = commit
+        # Only for a local source (a mounted working copy): lets git read a folder that
+        # another user owns. Left None for every remote clone, so v1 behaves as before.
+        self.safe_directory = safe_directory
         # True only if the exact scanned commit was checked out (set by clone_repo).
         # Callers can inspect this to know whether finding line numbers are trustworthy.
         self.on_scanned_commit = False
@@ -39,6 +43,9 @@ class GitRepoManager:
             GCM_INTERACTIVE="never",
             GIT_CONFIG_NOSYSTEM="1",   # ignore system-level credential.helper overrides
         )
+        local_config = (
+            ["-c", f"safe.directory={self.safe_directory}"] if self.safe_directory else []
+        )
 
         if self.token:
             if "bitbucket.org" in self.repo_url:
@@ -52,6 +59,7 @@ class GitRepoManager:
             return git_cmd.execute(
                 [
                     "git",
+                    *local_config,
                     "-c", f"http.extraHeader=Authorization: Basic {b64_auth}",
                     "-c", "credential.helper=",   # explicitly empty, overrides any configured helper
                     *args,
@@ -59,7 +67,7 @@ class GitRepoManager:
                 env=env,
             )
         else:
-            return git_cmd.execute(["git", *args], env=env)
+            return git_cmd.execute(["git", *local_config, *args], env=env)
 
     def get_default_branch(self) -> str:
         try:
@@ -188,6 +196,60 @@ class GitRepoManager:
         except Exception:
             logger.error(f"Failed to get the current branch: (details hidden for security)")
             return None
+
+    def build_patch(self, base_commit: str) -> Optional[str]:
+        """The working tree's changes since ``base_commit`` as a patch ``git apply`` accepts.
+
+        Unlike ``calculate_branch_diff`` this includes **new files** (they are staged first) and
+        binary changes, and it does not need a branch: after a checkout of a commit the clone is on
+        a detached HEAD. Returns ``""`` when nothing changed and ``None`` when git failed.
+        """
+        try:
+            repo = git.Repo(self.clone_path)
+            repo.git.add(A=True)
+            # Keep the final newline: a patch without it can be rejected as corrupt.
+            return repo.git.diff(
+                "--cached", "--binary", base_commit, strip_newline_in_stdout=False
+            )
+        except Exception:
+            logger.error("Failed to build the patch: (details hidden for security)")
+            return None
+
+    def reset_to(self, base_commit: str) -> bool:
+        """Put the working tree back on ``base_commit``: undo edits, remove new files."""
+        try:
+            repo = git.Repo(self.clone_path)
+            repo.git.reset("--hard", base_commit)
+            repo.git.clean("-fd")
+            return True
+        except Exception:
+            logger.error("Failed to reset the working tree: (details hidden for security)")
+            return False
+
+    def apply_patch(self, diff: str, check_only: bool = False) -> tuple[bool, str]:
+        """Apply ``diff`` to the working tree, or only check that it would apply.
+
+        Returns ``(ok, message)``. ``message`` is git's own explanation when ``ok`` is False (for
+        example which hunk failed); it holds file paths from the code, never credentials.
+        """
+        args = ["git", "-C", self.clone_path, "apply"]
+        if check_only:
+            args.append("--check")
+        args.append("-")
+        try:
+            result = subprocess.run(
+                args,
+                input=diff.encode(),
+                capture_output=True,
+                env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1"),
+                timeout=60,
+            )
+        except Exception:
+            logger.error("Failed to run git apply: (details hidden for security)")
+            return False, "git apply could not be run"
+        if result.returncode == 0:
+            return True, ""
+        return False, result.stderr.decode(errors="replace").strip()
 
     # TODO: The pushing business should be moved to the other class that handles PR creation
     def changed_files(self) -> list[str]:
